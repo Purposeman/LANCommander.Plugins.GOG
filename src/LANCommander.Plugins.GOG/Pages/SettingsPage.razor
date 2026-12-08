@@ -10,8 +10,16 @@
     <GogSectionNav Current="@GogRoutes.Settings" />
 
     <Form Model="_model" OnSubmit="Save" Loading="_saving">
-        <FormItem Label="Work directory" Help="@($"Downloads, extracted games and packages are kept here while an import runs. Each import needs room for its installer, the extracted game and the package at once. Leave empty to use {Store.WorkDirectory}.")">
+        <FormItem Label="Download directory" Help="Installers are downloaded here. A failed import keeps them, so a retry resumes the download. Leave empty to use the work directory.">
+            <TextInput @bind-Value="_model.DownloadDirectory" Placeholder="@Store.DownloadDirectory" />
+        </FormItem>
+
+        <FormItem Label="Work directory" Help="@($"Games are extracted here while an import runs, and downloads and packages are kept here when they have no directory of their own. Leave empty to use {Store.WorkDirectory}.")">
             <TextInput @bind-Value="_model.WorkDirectory" Placeholder="@Store.WorkDirectory" />
+        </FormItem>
+
+        <FormItem Label="Package directory" Help="Packages are written here, from the extracted game, before the server copies the game's archive to its storage location. Leave empty to use the work directory.">
+            <TextInput @bind-Value="_model.PackageDirectory" Placeholder="@Store.PackageDirectory" />
         </FormItem>
 
         <FormItem Label="Imports at once" Help="Takes effect when the server restarts.">
@@ -34,7 +42,7 @@
             <Switch @bind-Value="_model.VerifyChecksums" />
         </FormItem>
 
-        <FormItem Label="Keep work files" Help="Leave each import's downloads and extracted files in the work directory afterwards, for troubleshooting.">
+        <FormItem Label="Keep work files" Help="Leave each import's downloads, extracted files and package in place afterwards, for troubleshooting.">
             <Switch @bind-Value="_model.KeepWorkFiles" />
         </FormItem>
 
@@ -56,6 +64,8 @@
         var current = Store.Current;
 
         _model.WorkDirectory = current.WorkDirectory;
+        _model.DownloadDirectory = current.DownloadDirectory;
+        _model.PackageDirectory = current.PackageDirectory;
         _model.MaxConcurrentImports = current.MaxConcurrentImports;
         _model.DefaultLanguage = current.DefaultLanguage;
         _model.DefaultStorageLocationId = current.DefaultStorageLocationId ?? Guid.Empty;
@@ -97,6 +107,8 @@
             Store.Save(new GogPluginSettings
             {
                 WorkDirectory = _model.WorkDirectory,
+                DownloadDirectory = _model.DownloadDirectory,
+                PackageDirectory = _model.PackageDirectory,
                 MaxConcurrentImports = _model.MaxConcurrentImports,
                 DefaultLanguage = _model.DefaultLanguage ?? "en",
                 DefaultStorageLocationId = _model.DefaultStorageLocationId == Guid.Empty ? null : _model.DefaultStorageLocationId,
@@ -120,6 +132,8 @@
     sealed class SettingsModel
     {
         public string? WorkDirectory { get; set; }
+        public string? DownloadDirectory { get; set; }
+        public string? PackageDirectory { get; set; }
         public int MaxConcurrentImports { get; set; } = 1;
         public string? DefaultLanguage { get; set; } = "en";
         public Guid DefaultStorageLocationId { get; set; }
