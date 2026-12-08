@@ -79,30 +79,7 @@ public class ExecutorTests : IDisposable
     [InstallerFact(SampleInstallers.CloseCombat2)]
     public async Task AnInstallerIsDownloadedPackagedAndImported()
     {
-        var installer = SampleInstallers.Find(SampleInstallers.CloseCombat2)!;
-        var size = new FileInfo(installer).Length;
-        var fileName = Path.GetFileName(installer);
-
-        var handler = new FakeHttpHandler(request =>
-        {
-            var url = request.RequestUri!;
-
-            if (url.Host == "api.gog.com" && url.AbsolutePath == "/products/1207658827")
-                return FakeHttpHandler.Json($$$"""
-                    {"id":1207658827,"title":"Close Combat 2","downloads":{"installers":[
-                      {"id":"installer_windows_en","name":"Close Combat 2","os":"windows","language":"en","language_full":"English","version":"2.0b","total_size":{{{size}}},
-                       "files":[{"id":"en1installer0","size":{{{size}}},"downlink":"https://api.gog.com/products/1207658827/downlink/installer/en1installer0"}]}]}}
-                    """);
-
-            if (url.Host == "api.gog.com" && url.AbsolutePath.Contains("/downlink/"))
-                return FakeHttpHandler.Json($$"""{"downlink":"https://cdn.example/secure/{{Uri.EscapeDataString(fileName)}}?token=1","checksum":""}""");
-
-            if (url.Host == "cdn.example")
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(File.OpenRead(installer)) };
-
-            return FakeHttpHandler.NotFound();
-        });
-
+        var handler = ServingInstaller(SampleInstallers.Find(SampleInstallers.CloseCombat2)!);
         var importer = new RecordingImporter();
         var reporter = new RecordingReporter();
         var redistributable = new RedistributableInfo { Id = Guid.NewGuid(), Name = "DirectX" };
@@ -135,6 +112,58 @@ public class ExecutorTests : IDisposable
 
         // Nothing is left behind in the work directory.
         Assert.Empty(Directory.EnumerateFileSystemEntries(settings.WorkDirectory));
+    }
+
+    [Fact]
+    public void TheDownloadAndPackageDirectoriesFallBackToTheWorkDirectory()
+    {
+        var settings = new GogSettingsStore(_directory.PluginPaths);
+        var work = Path.Combine(_directory.Path, "work");
+
+        settings.Save(settings.Current with { WorkDirectory = work, DownloadDirectory = " ", PackageDirectory = null });
+
+        Assert.Equal((work, work), (settings.DownloadDirectory, settings.PackageDirectory));
+        Assert.Null(settings.Current.DownloadDirectory);
+    }
+
+    /// <summary>
+    /// A download that fails is kept in the download directory, so a retry resumes it, and leaves
+    /// nothing behind in the work or package directories.
+    /// </summary>
+    [Fact]
+    public async Task AFailedDownloadIsKeptInTheDownloadDirectory()
+    {
+        var slice = Path.Combine(_directory.Path, "setup_test_game-1.bin");
+
+        File.WriteAllBytes(slice, [1, 2, 3]);
+
+        var (executor, accountId, _, settings) = Build(ServingInstaller(slice, "123"), new RecordingImporter());
+        var (downloads, work, packages) = UseSeparateDirectories(settings);
+        var job = Job(accountId);
+
+        var exception = await Assert.ThrowsAsync<GogImportException>(
+            () => executor.ExecuteAsync(job, new NullReporter(), CancellationToken.None));
+
+        Assert.Contains("downloaded no installer executable", exception.Message);
+        Assert.True(File.Exists(Path.Combine(downloads, job.Id.ToString("N"), "download", "setup_test_game-1.bin")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(work));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(packages));
+    }
+
+    [InstallerFact(SampleInstallers.CloseCombat2)]
+    public async Task AnImportUsesSeparateDirectoriesAndCleansUpAfterItself()
+    {
+        var importer = new RecordingImporter();
+        var (executor, accountId, _, settings) = Build(ServingInstaller(SampleInstallers.Find(SampleInstallers.CloseCombat2)!), importer);
+        var (downloads, work, packages) = UseSeparateDirectories(settings);
+
+        await executor.ExecuteAsync(Job(accountId, "1207658827", "Close Combat 2"), new NullReporter(), CancellationToken.None);
+
+        Assert.Equal("Close Combat 2", Assert.IsType<Sdk.Game>(importer.Manifest).Title);
+        Assert.StartsWith(packages, importer.PackagePath);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(downloads));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(work));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(packages));
     }
 
     [Fact]
@@ -186,6 +215,47 @@ public class ExecutorTests : IDisposable
 
         // The upload is gone with the rest of the work files.
         Assert.Empty(Directory.EnumerateFiles(settings.WorkDirectory, "*", SearchOption.AllDirectories));
+    }
+
+    private (string Downloads, string Work, string Packages) UseSeparateDirectories(GogSettingsStore settings)
+    {
+        var downloads = Path.Combine(_directory.Path, "downloads");
+        var work = Path.Combine(_directory.Path, "work");
+        var packages = Path.Combine(_directory.Path, "packages");
+
+        foreach (var directory in new[] { downloads, work, packages })
+            Directory.CreateDirectory(directory);
+
+        settings.Save(settings.Current with { DownloadDirectory = downloads, WorkDirectory = work, PackageDirectory = packages });
+
+        return (downloads, work, packages);
+    }
+
+    /// <summary>A fake GOG offering <paramref name="file"/> as the Windows installer of a product.</summary>
+    private static FakeHttpHandler ServingInstaller(string file, string productId = "1207658827")
+    {
+        var size = new FileInfo(file).Length;
+        var fileName = Path.GetFileName(file);
+
+        return new FakeHttpHandler(request =>
+        {
+            var url = request.RequestUri!;
+
+            if (url.Host == "api.gog.com" && url.AbsolutePath == $"/products/{productId}")
+                return FakeHttpHandler.Json($$$"""
+                    {"id":{{{productId}}},"title":"Close Combat 2","downloads":{"installers":[
+                      {"id":"installer_windows_en","name":"Close Combat 2","os":"windows","language":"en","language_full":"English","version":"2.0b","total_size":{{{size}}},
+                       "files":[{"id":"en1installer0","size":{{{size}}},"downlink":"https://api.gog.com/products/{{{productId}}}/downlink/installer/en1installer0"}]}]}}
+                    """);
+
+            if (url.Host == "api.gog.com" && url.AbsolutePath.Contains("/downlink/"))
+                return FakeHttpHandler.Json($$"""{"downlink":"https://cdn.example/secure/{{Uri.EscapeDataString(fileName)}}?token=1","checksum":""}""");
+
+            if (url.Host == "cdn.example")
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(File.OpenRead(file)) };
+
+            return FakeHttpHandler.NotFound();
+        });
     }
 
     private static GogImportJobSnapshot UploadJob(Guid uploadId) => new()
@@ -258,12 +328,15 @@ public class ExecutorTests : IDisposable
         public Guid GameId { get; } = Guid.NewGuid();
         public object? Manifest { get; private set; }
         public int ArchiveEntries { get; private set; }
+        public string? PackagePath { get; private set; }
 
         public Task<PackageImportResult> ImportStreamAsync(Stream package, Guid? storageLocationId = null, ManifestType? manifestType = null, IProgress<long>? copyProgress = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public Task<PackageImportResult> ImportFileAsync(string packagePath, Guid? storageLocationId = null, ManifestType? manifestType = null, CancellationToken cancellationToken = default)
         {
+            PackagePath = packagePath;
+
             using var package = ZipFile.OpenRead(packagePath);
 
             using (var reader = new StreamReader(package.GetEntry(ManifestHelper.ManifestFilename)!.Open()))
