@@ -21,11 +21,12 @@ public interface IGogImportExecutor
 /// into a package and imports it.
 /// </summary>
 /// <remarks>
-/// Each import works in its own directory under the work directory. It needs room for the
-/// installer, the extracted game and the package at once; the installer and the extracted game
-/// are deleted before the import starts, since the server copies the archive again on its way in.
-/// A failed import keeps its downloaded files, so retrying it resumes the download instead of
-/// starting over. An uploaded installer stays where it was uploaded until the import succeeds.
+/// Each import works in its own directory under the download, work and package directories,
+/// which may all be the same one. The installer, the extracted game and the package exist at
+/// once; the installer and the extracted game are deleted before the import starts, since the
+/// server copies the archive again on its way in. A failed import keeps its downloaded files, so
+/// retrying it resumes the download instead of starting over. An uploaded installer stays where it
+/// was uploaded until the import succeeds.
 /// </remarks>
 public sealed class GogImportExecutor(
     GogApiClient api,
@@ -45,10 +46,13 @@ public sealed class GogImportExecutor(
         CancellationToken cancellationToken)
     {
         var options = settings.Current;
-        var work = Path.Combine(settings.WorkDirectory, job.Id.ToString("N"));
-        var downloads = Path.Combine(work, "download");
+        var name = job.Id.ToString("N");
+        var work = Path.Combine(settings.WorkDirectory, name);
+        var downloadWork = Path.Combine(settings.DownloadDirectory, name);
+        var packageWork = Path.Combine(settings.PackageDirectory, name);
+        var downloads = Path.Combine(downloadWork, "download");
         var tree = Path.Combine(work, "game");
-        var package = Path.Combine(work, "package.lcx");
+        var package = Path.Combine(packageWork, "package.lcx");
 
         var succeeded = false;
 
@@ -154,7 +158,7 @@ public sealed class GogImportExecutor(
         }
         finally
         {
-            CleanUp(work, downloads, keepDownloads: !succeeded && !cancellationToken.IsCancellationRequested, options.KeepWorkFiles);
+            CleanUp([work, downloadWork, packageWork], downloads, keepDownloads: !succeeded && !cancellationToken.IsCancellationRequested, options.KeepWorkFiles);
         }
     }
 
@@ -295,37 +299,44 @@ public sealed class GogImportExecutor(
             : $"GOG offers no Windows installer for this game, only {string.Join(" and ", systems)}.";
     }
 
-    private void CleanUp(string work, string downloads, bool keepDownloads, bool keepEverything)
+    private void CleanUp(IEnumerable<string> directories, string downloads, bool keepDownloads, bool keepEverything)
     {
         if (keepEverything)
             return;
 
-        try
+        foreach (var work in directories.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (!keepDownloads)
+            try
             {
-                DeleteDirectory(work);
+                if (!keepDownloads)
+                {
+                    DeleteDirectory(work);
 
-                return;
-            }
+                    continue;
+                }
 
-            if (!Directory.Exists(work))
-                return;
-
-            foreach (var entry in Directory.EnumerateFileSystemEntries(work))
-            {
-                if (string.Equals(Path.GetFullPath(entry), Path.GetFullPath(downloads), StringComparison.OrdinalIgnoreCase))
+                if (!Directory.Exists(work))
                     continue;
 
-                if (Directory.Exists(entry))
-                    Directory.Delete(entry, recursive: true);
-                else
-                    File.Delete(entry);
+                foreach (var entry in Directory.EnumerateFileSystemEntries(work))
+                {
+                    if (string.Equals(Path.GetFullPath(entry), Path.GetFullPath(downloads), StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (Directory.Exists(entry))
+                        Directory.Delete(entry, recursive: true);
+                    else
+                        File.Delete(entry);
+                }
+
+                // A directory that held no downloads has nothing left worth keeping.
+                if (!Directory.EnumerateFileSystemEntries(work).Any())
+                    Directory.Delete(work);
             }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning("Could not clean up {Directory}: {Message}", work, exception.Message);
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning("Could not clean up {Directory}: {Message}", work, exception.Message);
+            }
         }
     }
 
