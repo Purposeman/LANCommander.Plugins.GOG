@@ -20,13 +20,23 @@ public sealed class GogSettingsStore(GogPluginPaths paths)
     public string WorkDirectory
         => string.IsNullOrWhiteSpace(Current.WorkDirectory) ? paths.DefaultWork : Current.WorkDirectory;
 
+    /// <summary>The directory imports download installers to.</summary>
+    public string DownloadDirectory
+        => string.IsNullOrWhiteSpace(Current.DownloadDirectory) ? WorkDirectory : Current.DownloadDirectory;
+
+    /// <summary>The directory imports write packages to.</summary>
+    public string PackageDirectory
+        => string.IsNullOrWhiteSpace(Current.PackageDirectory) ? WorkDirectory : Current.PackageDirectory;
+
     public void Save(GogPluginSettings settings)
     {
         var normalized = settings with
         {
             MaxConcurrentImports = Math.Clamp(settings.MaxConcurrentImports, 1, 8),
             DefaultLanguage = string.IsNullOrWhiteSpace(settings.DefaultLanguage) ? "en" : settings.DefaultLanguage.Trim(),
-            WorkDirectory = string.IsNullOrWhiteSpace(settings.WorkDirectory) ? null : settings.WorkDirectory.Trim(),
+            WorkDirectory = NormalizeDirectory(settings.WorkDirectory),
+            DownloadDirectory = NormalizeDirectory(settings.DownloadDirectory),
+            PackageDirectory = NormalizeDirectory(settings.PackageDirectory),
             Redistributables = (settings.Redistributables ?? []).Where(id => id != Guid.Empty).Distinct().ToList(),
         };
 
@@ -37,4 +47,6 @@ public sealed class GogSettingsStore(GogPluginPaths paths)
             _settings = normalized;
         }
     }
+
+    private static string? NormalizeDirectory(string? path) => string.IsNullOrWhiteSpace(path) ? null : path.Trim();
 }

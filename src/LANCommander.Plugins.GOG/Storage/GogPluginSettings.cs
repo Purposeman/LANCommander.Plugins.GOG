@@ -4,10 +4,16 @@ namespace LANCommander.Plugins.GOG.Storage;
 public sealed record GogPluginSettings
 {
     /// <summary>
-    /// Scratch space for downloads, extracted trees and packages. Each import needs room for the
-    /// installer, the extracted game and the package at once. Empty means the default.
+    /// Scratch space for extracted trees, and for downloads and packages when they have no
+    /// directory of their own. Empty means the default.
     /// </summary>
     public string? WorkDirectory { get; init; }
+
+    /// <summary>Where installers are downloaded to. Empty means the work directory.</summary>
+    public string? DownloadDirectory { get; init; }
+
+    /// <summary>Where packages are written before they are imported. Empty means the work directory.</summary>
+    public string? PackageDirectory { get; init; }
 
     /// <summary>How many imports run at once. Takes effect when the server restarts.</summary>
     public int MaxConcurrentImports { get; init; } = 1;
