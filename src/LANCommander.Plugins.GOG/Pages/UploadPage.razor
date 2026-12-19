@@ -2,47 +2,191 @@
 @implements IDisposable
 @inject GogUploadStore Uploads
 @inject GogImportJobService Jobs
+@inject GogImportMapStore Imported
 @inject GogSettingsStore Settings
 @inject IStorageLocationProvider StorageLocations
 @inject NotificationService Notifications
 
-<PageHeader Title="GOG" Subtitle="Import an installer you have already downloaded" />
+<GogHeader Current="@GogRoutes.Upload" />
 
 <PageContent>
-    <GogSectionNav Current="@GogRoutes.Upload" />
+    <div class="gog-stack">
+        <p class="gog-secondary" style="margin: 0; max-width: 720px">
+            Import a GOG offline installer for Windows you have already downloaded. Add the setup <span class="gog-code">.exe</span>
+            and every <span class="gog-code">.bin</span> part that came with it. No linked account is needed.
+        </p>
 
-    <Flex Vertical Gap="Gap.Medium" Style="max-width: 720px">
-        <Typography Secondary>
-            Upload a GOG offline installer for Windows: the setup .exe, and every .bin file that was downloaded with it.
-            Once all of them are up, import it as you would a game from the library. No linked account is needed.
-        </Typography>
+        <div class="gog-columns">
+            <div class="gog-stack" style="gap: 16px">
+                <Upload @key="_uploadId"
+                        @ref="_upload"
+                        Class="gog-upload"
+                        Action="@GogUploadEndpoints.UploadUrl(_uploadId)"
+                        Multiple
+                        Accept=".exe,.bin"
+                        OnUploaded="Refresh"
+                        OnError="UploadFailed">
+                    <span class="gog-dropzone-icon"><Icon Type="IconType.FileArrowUp" /></span>
+                    <span class="gog-strong">Drop the installer files here, or <span style="color: var(--lc-accent-text-color)">browse</span></span>
+                    <span class="gog-caption gog-mono-inline">setup_game.exe, setup_game-1.bin, setup_game-2.bin, …</span>
+                </Upload>
 
-        <Upload @key="_uploadId"
-                @ref="_upload"
-                Action="@GogUploadEndpoints.UploadUrl(_uploadId)"
-                Multiple
-                Accept=".exe,.bin"
-                Text="Click or drag the installer files here"
-                Hint="setup_game.exe, setup_game-1.bin, setup_game-2.bin, ..."
-                OnUploaded="Refresh"
-                OnError="UploadFailed" />
+                <Card Panel Title="Files">
+                    <Extra>
+                        @if (_rows.Count > 0)
+                        {
+                            <span class="gog-caption">@FilesSummary()</span>
+                        }
+                    </Extra>
+                    <ChildContent>
+                        @if (_rows.Count == 0)
+                        {
+                            <div class="gog-caption gog-file-empty">Nothing uploaded yet.</div>
+                        }
+                        @foreach (var row in _rows)
+                        {
+                            <div class="gog-file">
+                                @switch (row.Status)
+                                {
+                                    case UploadFileStatus.Uploading:
+                                        <Icon Type="IconType.UploadSimple" Style="color: var(--lc-accent-text-color)" />
+                                        break;
+                                    case UploadFileStatus.Failed:
+                                        <Icon Type="IconType.WarningCircle" Style="color: var(--lc-danger-text-color)" />
+                                        break;
+                                    default:
+                                        <Icon Type="IconType.CheckCircle" Style="color: var(--lc-success-text-color)" />
+                                        break;
+                                }
+                                <div style="min-width: 0">
+                                    <div class="gog-file-name" title="@row.Name">@row.Name</div>
+                                    @if (row.Status == UploadFileStatus.Uploading)
+                                    {
+                                        <div class="gog-progress" style="margin-top: 6px" role="progressbar" aria-valuenow="@row.Percent.ToString("0", CultureInfo.InvariantCulture)" aria-valuemin="0" aria-valuemax="100" aria-label="@($"Uploading {row.Name}")">
+                                            <i style="width: @row.Percent.ToString("0.#", CultureInfo.InvariantCulture)%"></i>
+                                        </div>
+                                    }
+                                    else if (row.Status == UploadFileStatus.Failed)
+                                    {
+                                        <div class="gog-caption gog-danger-text">@(row.Error ?? "Not uploaded")</div>
+                                    }
+                                    else
+                                    {
+                                        <div class="gog-caption">@Role(row.Name)</div>
+                                    }
+                                </div>
+                                @if (row.Status == UploadFileStatus.Uploading)
+                                {
+                                    <span class="gog-mono gog-secondary">@GogFormat.Bytes(row.Size * row.Percent / 100) / @GogFormat.Bytes(row.Size)</span>
+                                }
+                                else
+                                {
+                                    <span class="gog-mono">@GogFormat.Bytes(row.Size)</span>
+                                }
+                            </div>
+                        }
+                    </ChildContent>
+                </Card>
+            </div>
 
-        <Flex Gap="Gap.Small" Wrap>
-            <Select TValue="Guid" Items="_storageItems" @bind-Value="_storageLocationId" aria-label="Storage location" Style="width: 260px" />
-            <Button Primary Icon="IconType.DownloadSimple" OnClick="Import" Disabled="!HasInstaller">Import</Button>
-            <Button Icon="IconType.Trash" OnClick="StartOver" Disabled="_files.Count == 0">Start over</Button>
-        </Flex>
-    </Flex>
+            <Card Title="Import as" Subtitle="@(_summary is null ? null : "Read from the installer")">
+                <div class="gog-import-as">
+                    @if (_inspectError is not null)
+                    {
+                        <Alert Danger Title="This installer can't be read">@_inspectError</Alert>
+                    }
+                    else if (_summary is null)
+                    {
+                        <div class="gog-caption">Upload the setup .exe to see which game it holds.</div>
+                    }
+                    else
+                    {
+                        var manifest = _summary.Manifest;
+                        var title = string.IsNullOrWhiteSpace(manifest.AppName) ? _installerName : manifest.AppName.Trim();
+                        var previous = manifest.ProductId is { Length: > 0 } productId ? Imported.Get(productId) : null;
+
+                        <div class="gog-import-as-head">
+                            <GogCover Key="@(manifest.ProductId ?? title)" Large />
+                            <div>
+                                <div class="gog-title" style="font-size: 15px; font-weight: 600">@title</div>
+                                <div class="gog-meta">
+                                    @if (previous is not null)
+                                    {
+                                        <text>Updates <a href="@($"/Games/{previous.GameId}")">@previous.Title</a>@(previous.Version is { Length: > 0 } v ? $", imported at {v}" : "")</text>
+                                    }
+                                    else
+                                    {
+                                        <text>New game in LANCommander</text>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+
+                        <dl class="gog-dl">
+                            @if (LANCommander.GOG.Gog.GogVersion.Clean(manifest.AppVersion) is { Length: > 0 } version)
+                            {
+                                <dt>Version</dt>
+                                <dd class="gog-mono-inline" style="font-size: 12px">@version</dd>
+                            }
+                            @if (manifest.Languages.Count > 0)
+                            {
+                                <dt>@(manifest.Languages.Count == 1 ? "Language" : "Languages")</dt>
+                                <dd>@string.Join(", ", manifest.Languages.Select(language => language.DisplayName).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct())</dd>
+                            }
+                            <dt>Parts</dt>
+                            <dd>@PartsDescription()</dd>
+                            @if (_summary.ExtractedSize > 0)
+                            {
+                                <dt>Unpacks to</dt>
+                                <dd><span class="gog-mono-inline" style="font-size: 12px">@GogFormat.Bytes(_summary.ExtractedSize)</span> in the work directory</dd>
+                            }
+                        </dl>
+                    }
+
+                    @if (_storageItems.Count > 0)
+                    {
+                        <div>
+                            <label class="gog-step-label" style="margin-top: 0">Store in</label>
+                            <Select TValue="Guid" Items="_storageItems" @bind-Value="_storageLocationId" aria-label="Storage location" />
+                        </div>
+                    }
+
+                    <div class="gog-import-as-footer">
+                        <span class="gog-caption">@ReadinessNote()</span>
+                        <Button Small Text OnClick="StartOver" Disabled="_rows.Count == 0">Start over</Button>
+                        <Button Small Primary="Ready" Icon="IconType.DownloadSimple" OnClick="Import" Disabled="!Ready">Import</Button>
+                    </div>
+                </div>
+            </Card>
+        </div>
+    </div>
 </PageContent>
 
 @code {
+    /// <summary>A file in the list: one arriving now, or one already on the server.</summary>
+    sealed record FileRow(string Name, long Size, UploadFileStatus Status, double Percent, string? Error);
+
     Upload? _upload;
     Guid _uploadId = Guid.NewGuid();
     IReadOnlyList<GogUploadedFile> _files = [];
+    List<FileRow> _rows = [];
     List<SelectItem<Guid>> _storageItems = [];
     Guid _storageLocationId = Guid.Empty;
+    System.Threading.Timer? _poll;
+    string _rowsSignature = "";
 
-    bool HasInstaller => _files.Any(file => file.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+    InstallerSummary? _summary;
+    string? _inspectError;
+    string _installerName = "";
+
+    bool Uploading => _rows.Any(row => row.Status == UploadFileStatus.Uploading);
+
+    IReadOnlyList<GogUploadedFile> Executables => _files.Where(file => file.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    IReadOnlyList<GogUploadedFile> Parts => _files.Where(file => file.Name.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    /// <summary>Every file the installer needs is here, and nothing is still arriving.</summary>
+    bool Ready => !Uploading && Executables.Count == 1 && _inspectError is null && MissingParts().Count == 0;
 
     protected override async Task OnInitializedAsync()
     {
@@ -60,9 +204,158 @@
         {
             Notifications.Error(exception, "Could not read the storage locations");
         }
+
+        // The upload control tracks its own progress; this follows it for the file list
+        _poll = new System.Threading.Timer(_ => InvokeAsync(Poll), null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
     }
 
-    void Refresh() => _files = Uploads.Files(_uploadId);
+    void Poll()
+    {
+        BuildRows();
+
+        var signature = string.Join("|", _rows.Select(row => $"{row.Name}:{row.Status}:{row.Percent:0}"));
+
+        if (signature == _rowsSignature)
+            return;
+
+        _rowsSignature = signature;
+
+        StateHasChanged();
+    }
+
+    void Refresh()
+    {
+        _files = Uploads.Files(_uploadId);
+
+        BuildRows();
+        Inspect();
+    }
+
+    void BuildRows()
+    {
+        var rows = new Dictionary<string, FileRow>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var file in _files)
+            rows[file.Name] = new FileRow(file.Name, file.Size, UploadFileStatus.Done, 100, null);
+
+        // What the control holds is newer: a file sent again replaces the one already here
+        foreach (var file in _upload?.Files ?? [])
+        {
+            if (file.Status == UploadFileStatus.Done && rows.ContainsKey(file.Name))
+                continue;
+
+            rows[file.Name] = new FileRow(file.Name, file.Size, file.Status, file.Percent, file.Error);
+        }
+
+        _rows = rows.Values
+            .OrderBy(row => row.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>Reads the uploaded installer's header, once it is here, to say what it holds.</summary>
+    void Inspect()
+    {
+        var executables = Executables;
+
+        if (executables.Count != 1)
+        {
+            _summary = null;
+            _inspectError = executables.Count > 1
+                ? $"{executables.Count} installers were uploaded together ({string.Join(", ", executables.Select(file => file.Name))}). Start over and upload one at a time."
+                : null;
+            _installerName = "";
+
+            return;
+        }
+
+        var name = executables[0].Name;
+
+        if (name == _installerName && (_summary is not null || _inspectError is not null))
+            return;
+
+        _installerName = name;
+
+        try
+        {
+            _summary = GogInstaller.Inspect(Path.Combine(Uploads.DirectoryFor(_uploadId), name));
+            _inspectError = null;
+        }
+        catch (Exception exception) when (exception is GogInstallerException or IOException)
+        {
+            _summary = null;
+            _inspectError = exception.Message;
+        }
+    }
+
+    /// <summary>The <c>-N.bin</c> files the installer needs that have not arrived.</summary>
+    List<string> MissingParts()
+    {
+        if (_summary is not { SliceFiles: > 0 } summary)
+            return [];
+
+        var stem = Path.GetFileNameWithoutExtension(_installerName);
+
+        return Enumerable.Range(1, summary.SliceFiles)
+            .Select(number => $"{stem}-{number}.bin")
+            .Where(part => !Parts.Any(file => string.Equals(file.Name, part, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    string Role(string name)
+    {
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            return "Installer";
+
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var dash = stem.LastIndexOf('-');
+
+        if (dash >= 0 && int.TryParse(stem[(dash + 1)..], out var number))
+            return _summary is { SliceFiles: > 0 } summary ? $"Part {number} of {summary.SliceFiles}" : $"Part {number}";
+
+        return "Part";
+    }
+
+    string FilesSummary()
+    {
+        var done = _rows.Count(row => row.Status == UploadFileStatus.Done);
+        var size = _rows.Where(row => row.Status != UploadFileStatus.Failed).Sum(row => row.Size);
+
+        return done == _rows.Count
+            ? $"{GogFormat.Count(done, "file", "files")} · {GogFormat.Bytes(size)}"
+            : $"{done} of {_rows.Count} uploaded · {GogFormat.Bytes(size)}";
+    }
+
+    string PartsDescription()
+    {
+        if (_summary is not { } summary)
+            return "";
+
+        if (summary.SliceFiles == 0)
+            return "Just the installer; it carries the game itself";
+
+        var expected = $"Installer and {GogFormat.Count(summary.SliceFiles, ".bin file", ".bin files")}";
+        var missing = MissingParts();
+
+        return missing.Count == 0 ? $"{expected}, as it expects" : $"{expected}; {missing.Count} still to come";
+    }
+
+    string ReadinessNote()
+    {
+        if (Uploading)
+            return "Import unlocks when every part has finished uploading.";
+
+        if (Executables.Count == 0)
+            return _files.Count == 0 ? "Add the installer and its parts to import them." : "The setup .exe is still needed.";
+
+        if (_inspectError is not null)
+            return "Start over with a GOG installer for Windows.";
+
+        if (MissingParts() is { Count: > 0 } missing)
+            return missing.Count <= 3 ? $"Still needs {string.Join(", ", missing)}." : $"Still needs {missing.Count} .bin files.";
+
+        return "Everything the installer needs is here.";
+    }
 
     void UploadFailed(UploadedFile file)
     {
@@ -73,12 +366,8 @@
 
     void Import()
     {
-        if (_upload?.Files.Any(file => file.Status == UploadFileStatus.Uploading) == true)
-        {
-            Notifications.Warning("Still uploading", "Wait for every file to finish uploading, then import.");
-
+        if (!Ready)
             return;
-        }
 
         string installer;
 
@@ -93,9 +382,11 @@
             return;
         }
 
+        var title = _summary?.Manifest.AppName is { Length: > 0 } name ? name.Trim() : Path.GetFileNameWithoutExtension(installer);
+
         var job = Jobs.Enqueue(GogImportRequest.ForUpload(
             _uploadId,
-            Path.GetFileNameWithoutExtension(installer),
+            title,
             _storageLocationId == Guid.Empty ? null : _storageLocationId));
 
         Notifications.Success($"Queued {job.Title} for import", action: new NotificationAction("View imports", GogRoutes.Imports));
@@ -114,12 +405,18 @@
         // A new key replaces the upload control, which abandons anything it was still sending
         _uploadId = Guid.NewGuid();
         _files = [];
+        _rows = [];
+        _summary = null;
+        _inspectError = null;
+        _installerName = "";
     }
 
     public void Dispose()
     {
+        _poll?.Dispose();
+
         // Leaving the page loses the upload: nothing else can reach it to import it
-        if (_files.Count > 0)
+        if (_files.Count > 0 || _rows.Count > 0)
             Uploads.Discard(_uploadId);
     }
 }

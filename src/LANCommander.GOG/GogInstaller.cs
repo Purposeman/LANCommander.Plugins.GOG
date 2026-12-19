@@ -102,6 +102,43 @@ public sealed class GogInstaller : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reads an installer's setup header without looking for its payload, so it can be described
+    /// before the <c>-N.bin</c> slices that go with it are to hand.
+    /// </summary>
+    /// <param name="path">Path to the installer executable.</param>
+    /// <exception cref="UnsupportedInstallerException">The file is not an Inno Setup installer.</exception>
+    /// <exception cref="UnsupportedVersionException">The format version is not supported.</exception>
+    /// <exception cref="CorruptInstallerException">The installer is truncated or damaged.</exception>
+    public static InstallerSummary Inspect(string path)
+    {
+        using var stream = File.OpenRead(System.IO.Path.GetFullPath(path));
+
+        var offsets = SetupLoader.Locate(stream);
+        var blocks = SetupHeaderBlock.Read(stream, offsets.HeaderOffset);
+        var manifest = BuildManifest(SetupHeaderReader.Read(blocks));
+
+        return new InstallerSummary(manifest, offsets.UsesExternalSlices ? SliceFileCount(manifest) : 0);
+    }
+
+    /// <summary>
+    /// How many <c>-N.bin</c> files the payload spans: enough to hold the last slice any file
+    /// reaches into, at <see cref="InstallerManifest.SlicesPerDisk"/> slices to a file.
+    /// </summary>
+    private static int SliceFileCount(InstallerManifest manifest)
+    {
+        var slices = manifest.Files
+            .Select(file => file.Location)
+            .OfType<FileLocation>()
+            .Select(location => (long)location.LastSlice + 1)
+            .DefaultIfEmpty(1)
+            .Max();
+
+        var perFile = Math.Max(1, manifest.SlicesPerDisk);
+
+        return (int)((slices + perFile - 1) / perFile);
+    }
+
     private static InstallerManifest BuildManifest(ParsedSetupHeader header) => new()
     {
         InnoVersion = header.Version,
@@ -238,4 +275,16 @@ public sealed class GogInstaller : IDisposable
         _payload.Dispose();
         _stream.Dispose();
     }
+}
+
+/// <summary>What an installer declares, read without its payload.</summary>
+/// <param name="Manifest">Everything the installer declares about what it would install.</param>
+/// <param name="SliceFiles">
+/// How many <c>-N.bin</c> files must sit beside the installer for its payload to be read, or 0
+/// when the payload is inside the executable.
+/// </param>
+public sealed record InstallerSummary(InstallerManifest Manifest, int SliceFiles)
+{
+    /// <summary>The files' combined size once extracted.</summary>
+    public long ExtractedSize => Manifest.Files.Sum(file => file.Size);
 }

@@ -72,9 +72,11 @@ public class PluginLoadingTests : IDisposable
 
     [Theory]
     [InlineData("2.1.16", false)]
-    [InlineData("2.2.0-alpha", true)]
+    // The plugin is built against 2.2.0, whose API changed during its prereleases
+    [InlineData("2.2.0-rc.1", false)]
     [InlineData("2.2.0", true)]
-    public void TheServerSkipsThePluginWhenItPredatesTheHostServices(string hostVersion, bool loads)
+    [InlineData("2.2.1", true)]
+    public void TheServerSkipsThePluginWhenItPredatesTheHostApi(string hostVersion, bool loads)
     {
         var loader = new PluginLoaderService();
 

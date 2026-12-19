@@ -1,0 +1,26 @@
+@* A game's GOG artwork, or a tone of its own when there is none *@
+
+<div class="@_class" aria-hidden="true">
+    @if (!string.IsNullOrEmpty(Src))
+    {
+        <img src="@Src" alt="" loading="lazy" />
+    }
+</div>
+
+@code {
+    [Parameter] public string? Src { get; set; }
+
+    /// <summary>Picks the tone shown without artwork, so a game keeps the same one everywhere.</summary>
+    [Parameter] public string? Key { get; set; }
+
+    /// <summary>64 by 36, for compact rows.</summary>
+    [Parameter] public bool Small { get; set; }
+
+    /// <summary>96 by 54, beside a card title.</summary>
+    [Parameter] public bool Large { get; set; }
+
+    string _class = "";
+
+    protected override void OnParametersSet()
+        => _class = $"gog-cover t{GogFormat.Tone(Key, 6)}{(Small ? " is-sm" : Large ? " is-lg" : "")}";
+}

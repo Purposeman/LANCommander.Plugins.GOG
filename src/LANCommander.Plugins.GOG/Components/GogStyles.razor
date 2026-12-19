@@ -1,0 +1,151 @@
+@*
+    The plugin's own page pieces. A plugin ships no static files, so its styles travel with its
+    markup; GogHeader renders this once per page. Everything here is built from the server's theme
+    variables, and the server's own controls keep their own styles.
+*@
+<style>
+    .gog-header { padding: 22px var(--lc-layout-gutter) 0; border-bottom: 1px solid var(--lc-border-subtle-color); }
+    .gog-header-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+    .gog-header-heading { flex: 1 1 260px; min-width: 0; }
+    .gog-header-breadcrumb { margin-bottom: 2px; color: var(--lc-text-tertiary-color); font-size: 12px; }
+    .gog-header-breadcrumb b { color: var(--lc-text-secondary-color); font-weight: 400; }
+    .gog-header-title { margin: 0; color: var(--lc-text-title-color); font-size: 22px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; }
+    .gog-header-accounts { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+    .gog-plugin-mark { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: var(--lc-radius-md); background: var(--lc-raised); box-shadow: inset 0 0 0 1px var(--lc-border-color), var(--lc-inset-highlight); color: var(--lc-text-title-color); font-size: 13px; font-weight: 700; line-height: 1; letter-spacing: 0.04em; }
+
+    .gog-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 18px; }
+    .gog-tab { position: relative; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: var(--lc-radius-md) var(--lc-radius-md) 0 0; color: var(--lc-text-secondary-color); font-size: 13px; font-weight: 500; text-decoration: none; }
+    .gog-tab:hover { background: var(--lc-hover-background); color: var(--lc-text-title-color); }
+    .gog-tab.is-active { color: var(--lc-text-title-color); }
+    .gog-tab.is-active > .lc-icon { color: var(--lc-accent-text-color); }
+    .gog-tab.is-active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--lc-accent-text-color); }
+    .gog-tab > .lc-icon { font-size: 16px; }
+
+    .gog-stack { display: flex; flex-direction: column; gap: var(--gap-large, 24px); }
+    .gog-section { display: flex; flex-direction: column; gap: 12px; }
+    .gog-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+    .gog-kicker { margin: 0; color: var(--lc-text-tertiary-color); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; line-height: 1.2; text-transform: uppercase; }
+    .gog-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 24px; align-items: start; }
+    .gog-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+    .gog-spacer { flex: 1 1 0; }
+
+    .gog-caption { color: var(--lc-text-tertiary-color); font-size: 12px; line-height: 1.5; }
+    .gog-secondary { color: var(--lc-text-secondary-color); }
+    .gog-strong { color: var(--lc-text-title-color); font-weight: 500; }
+    .gog-title { color: var(--lc-text-title-color); font-size: 14px; font-weight: 500; }
+    .gog-meta { color: var(--lc-text-tertiary-color); font-size: 12px; }
+    .gog-mono { color: var(--lc-text-tertiary-color); font-family: var(--lc-font-mono); font-size: 12px; }
+    .gog-mono-inline { font-family: var(--lc-font-mono); }
+    .gog-code { padding: 1px 5px; border-radius: var(--lc-radius-sm); background: var(--lc-raised); color: var(--lc-text-color); font-family: var(--lc-font-mono); font-size: 12px; }
+    .gog-warning-text { color: var(--lc-warning-text-color); }
+    .gog-danger-text { color: var(--lc-danger-text-color); }
+    .gog-success-text { color: var(--lc-success-text-color); }
+
+    .gog-segmented { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--lc-radius-md); background: var(--lc-well); box-shadow: inset 0 0 0 1px var(--lc-border-subtle-color); }
+    .gog-seg { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; color: var(--lc-text-secondary-color); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .gog-seg:hover { background: var(--lc-hover-background); color: var(--lc-text-title-color); }
+    .gog-seg.is-active { background: var(--lc-raised); color: var(--lc-text-title-color); box-shadow: inset 0 0 0 1px var(--lc-border-color), var(--lc-inset-highlight); }
+    .gog-seg-count { color: var(--lc-text-tertiary-color); font-family: var(--lc-font-mono); font-size: 11px; font-weight: 500; }
+    .gog-seg.is-active .gog-seg-count { color: var(--lc-text-secondary-color); }
+
+    .gog-cover { position: relative; flex-shrink: 0; width: 80px; height: 45px; overflow: hidden; border-radius: var(--lc-radius-sm); box-shadow: inset 0 0 0 1px var(--lc-border-subtle-color); }
+    .gog-cover > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .gog-cover.is-sm { width: 64px; height: 36px; }
+    .gog-cover.is-lg { width: 96px; height: 54px; }
+    .gog-cover.t0 { background: linear-gradient(155deg, var(--lc-cover-tone-0-light), var(--lc-cover-tone-0-dark)); }
+    .gog-cover.t1 { background: linear-gradient(155deg, var(--lc-cover-tone-1-light), var(--lc-cover-tone-1-dark)); }
+    .gog-cover.t2 { background: linear-gradient(155deg, var(--lc-cover-tone-2-light), var(--lc-cover-tone-2-dark)); }
+    .gog-cover.t3 { background: linear-gradient(155deg, var(--lc-cover-tone-3-light), var(--lc-cover-tone-3-dark)); }
+    .gog-cover.t4 { background: linear-gradient(155deg, var(--lc-cover-tone-4-light), var(--lc-cover-tone-4-dark)); }
+    .gog-cover.t5 { background: linear-gradient(155deg, var(--lc-cover-tone-5-light), var(--lc-cover-tone-5-dark)); }
+
+    .gog-title-cell { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 0; }
+    .gog-title-cell > div { min-width: 0; }
+    .gog-update { display: inline-flex; align-items: center; gap: 6px; color: var(--lc-text-tertiary-color); font-family: var(--lc-font-mono); font-size: 12px; }
+    .gog-update b { color: var(--lc-warning-text-color); font-weight: 500; }
+    .gog-row-actions { display: flex; justify-content: flex-end; gap: 4px; white-space: nowrap; }
+    .gog-table-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
+    .gog-library [data-lc-mark="dim"] .gog-title,
+    .gog-library [data-lc-mark="dim"] .gog-mono { color: var(--lc-text-tertiary-color); }
+
+    .gog-selectbar { position: sticky; bottom: 20px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 10px 10px 16px; border-radius: var(--lc-radius-lg); background: var(--lc-popover); box-shadow: inset 0 0 0 1px var(--lc-border-overlay-color), var(--lc-shadow-popover); }
+    .gog-selectbar-count { display: flex; align-items: center; gap: 10px; color: var(--lc-text-title-color); font-size: 13px; font-weight: 500; }
+    .gog-selectbar-size { color: var(--lc-text-secondary-color); font-family: var(--lc-font-mono); font-size: 12px; font-weight: 400; }
+    .gog-selectbar-divider { width: 1px; height: 22px; background: var(--lc-border-overlay-color); }
+    .gog-field-inline { display: inline-flex; align-items: center; gap: 8px; color: var(--lc-text-secondary-color); font-size: 12px; font-weight: 500; }
+
+    .gog-progress { height: 4px; overflow: hidden; border-radius: var(--lc-radius-sm); background: var(--lc-well); }
+    .gog-progress > i { display: block; height: 100%; border-radius: var(--lc-radius-sm); background: var(--lc-accent-text-color); transition: width 0.4s; }
+    .gog-progress.is-lg { height: 6px; }
+    .gog-progress-detail { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
+
+    .gog-job { display: flex; flex-direction: column; gap: 18px; }
+    .gog-job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+    .gog-job-heading { flex: 1 1 260px; min-width: 0; }
+    .gog-job-title { display: flex; align-items: center; gap: 10px; color: var(--lc-text-title-color); font-size: 15px; font-weight: 600; }
+    .gog-stepper { display: grid; grid-template-columns: repeat(var(--gog-steps, 5), minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+    .gog-stage { display: flex; flex-direction: column; gap: 7px; color: var(--lc-text-tertiary-color); font-size: 12px; }
+    .gog-stage > i { display: block; height: 3px; border-radius: var(--lc-radius-sm); background: var(--lc-raised); }
+    .gog-stage.is-done { color: var(--lc-text-secondary-color); }
+    .gog-stage.is-done > i { background: var(--lc-accent-text-color); opacity: 0.55; }
+    .gog-stage.is-now { color: var(--lc-text-title-color); font-weight: 500; }
+    .gog-stage.is-now > i { background: linear-gradient(90deg, var(--lc-accent-text-color) var(--gog-stage-progress, 0%), var(--lc-raised) var(--gog-stage-progress, 0%)); }
+    .gog-queue-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 18px; }
+    .gog-queue-row + .gog-queue-row { border-top: 1px solid var(--lc-divider-row-color); }
+    .gog-queue-row > .gog-queue-title { flex: 1 1 auto; min-width: 0; }
+    .gog-warnings { margin-top: 6px; }
+    .gog-warnings summary { cursor: pointer; }
+    .gog-warnings ul { margin: 4px 0 0 16px; padding: 0; }
+
+    .gog-account { display: flex; flex-direction: column; gap: 14px; }
+    .gog-account-head { display: flex; align-items: center; gap: 12px; }
+    .gog-account-head > div { flex: 1 1 auto; min-width: 0; }
+    .gog-account-name { display: flex; align-items: center; gap: 8px; color: var(--lc-text-title-color); font-size: 15px; font-weight: 600; }
+    .gog-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .gog-account-actions > .gog-caption { flex: 1 1 auto; }
+    .lc-card.gog-needs-attention { border-color: color-mix(in srgb, var(--lc-warning-text-color) 32%, transparent); }
+
+    .gog-steps { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+    .gog-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 14px; padding: 16px 0; }
+    .gog-step:first-child { padding-top: 0; }
+    .gog-step + .gog-step { border-top: 1px solid var(--lc-divider-row-color); }
+    .gog-step-num { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--lc-raised); box-shadow: inset 0 0 0 1px var(--lc-border-color); color: var(--lc-text-secondary-color); font-family: var(--lc-font-mono); font-size: 12px; font-weight: 500; line-height: 1; }
+    .gog-step-num.is-done { background: color-mix(in srgb, var(--rz-success) 20%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lc-success-text-color) 39%, transparent); color: var(--lc-success-text-color); }
+    .gog-step-num.is-now { background: var(--rz-primary); box-shadow: var(--lc-inset-highlight-solid); color: #ffffff; }
+    .gog-step-title { margin-bottom: 4px; color: var(--lc-text-title-color); font-size: 14px; font-weight: 500; }
+    .gog-step-label { display: inline-block; margin: 6px 0 7px; color: var(--lc-text-secondary-color); font-size: 13px; font-weight: 500; }
+    .gog-paste { display: flex; flex-wrap: wrap; gap: 8px; }
+    .gog-paste > :first-child { flex: 1 1 260px; }
+    .gog-paste input { font-family: var(--lc-font-mono); font-size: 12px; }
+    .gog-paste-note { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
+
+    .gog-upload .lc-upload-list { display: none; }
+    .gog-upload .lc-upload-drop { padding: 36px 24px; }
+    .gog-dropzone-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--lc-radius-md); background: var(--lc-raised); box-shadow: inset 0 0 0 1px var(--lc-border-color); color: var(--lc-accent-text-color); font-size: 22px; }
+    .gog-file { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
+    .gog-file + .gog-file { border-top: 1px solid var(--lc-divider-row-color); }
+    .gog-file > .lc-icon { font-size: 18px; }
+    .gog-file-name { overflow: hidden; color: var(--lc-text-color); font-family: var(--lc-font-mono); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+    .gog-file-empty { padding: 14px 16px; }
+    .gog-dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; margin: 0; font-size: 13px; }
+    .gog-dl dt { color: var(--lc-text-tertiary-color); }
+    .gog-dl dd { margin: 0; color: var(--lc-text-color); }
+    .gog-import-as { display: flex; flex-direction: column; gap: 18px; }
+    .gog-import-as-head { display: flex; align-items: center; gap: 14px; }
+    .gog-import-as-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .gog-import-as-footer > .gog-caption { flex: 1 1 200px; }
+
+    .gog-settings { display: flex; flex-direction: column; gap: var(--gap-large, 24px); max-width: 920px; }
+    .gog-settings-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 8px 32px; align-items: start; padding: 18px; }
+    .gog-settings-row + .gog-settings-row { border-top: 1px solid var(--lc-divider-row-color); }
+    .gog-settings-label { color: var(--lc-text-title-color); font-size: 14px; font-weight: 500; }
+    .gog-settings-help { max-width: 520px; margin-top: 3px; color: var(--lc-text-tertiary-color); font-size: 12px; line-height: 1.5; }
+    .gog-settings-control > .gog-caption { margin-top: 6px; }
+    .gog-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+    @@media (max-width: 720px) {
+        .gog-settings-row { grid-template-columns: minmax(0, 1fr); }
+        .gog-selectbar { position: static; }
+        .gog-columns { grid-template-columns: minmax(0, 1fr); }
+    }
+</style>

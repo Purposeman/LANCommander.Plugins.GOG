@@ -29,9 +29,42 @@ public sealed class GogLibraryCache(TimeProvider? time = null)
     }
 
     public void Set(Guid accountId, IReadOnlyList<GogOwnedProduct> products)
-        => _libraries[accountId] = (_time.GetUtcNow(), products);
+    {
+        _libraries[accountId] = (_time.GetUtcNow(), products);
 
-    public void Invalidate(Guid accountId) => _libraries.TryRemove(accountId, out _);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Raised after an account's library is read or forgotten. May be raised on any thread.</summary>
+    public event Action? Changed;
+
+    /// <summary>When an account's library was last read, while it is still kept.</summary>
+    public DateTimeOffset? ReadOn(Guid accountId)
+        => _libraries.TryGetValue(accountId, out var cached) && _time.GetUtcNow() - cached.ReadOn < Lifetime ? cached.ReadOn : null;
+
+    /// <summary>How many games an account owns, if its library is still kept.</summary>
+    public int? Count(Guid accountId) => TryGet(accountId, out var products) ? products.Count : null;
+
+    /// <summary>How many different games the kept libraries hold between them, or null when none is kept.</summary>
+    public int? DistinctCount()
+    {
+        var now = _time.GetUtcNow();
+        var current = _libraries.Values.Where(cached => now - cached.ReadOn < Lifetime).ToList();
+
+        return current.Count == 0 ? null : current.SelectMany(cached => cached.Products).Select(product => product.ProductId).Distinct().Count();
+    }
+
+    /// <summary>A game from any kept library, e.g. for its cover art.</summary>
+    public GogOwnedProduct? Find(string productId)
+        => string.IsNullOrEmpty(productId)
+            ? null
+            : _libraries.Values.SelectMany(cached => cached.Products).FirstOrDefault(product => product.ProductId == productId);
+
+    public void Invalidate(Guid accountId)
+    {
+        if (_libraries.TryRemove(accountId, out _))
+            Changed?.Invoke();
+    }
 }
 
 /// <summary>Reads the games linked accounts own.</summary>

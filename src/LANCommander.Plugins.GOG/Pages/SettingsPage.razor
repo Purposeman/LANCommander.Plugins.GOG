@@ -4,51 +4,109 @@
 @inject IRedistributableProvider Redistributables
 @inject NotificationService Notifications
 
-<PageHeader Title="GOG" Subtitle="Settings" />
+<GogHeader Current="@GogRoutes.Settings" />
 
 <PageContent>
-    <GogSectionNav Current="@GogRoutes.Settings" />
-
     <Form Model="_model" OnSubmit="Save" Loading="_saving">
-        <FormItem Label="Download directory" Help="Installers are downloaded here. A failed import keeps them, so a retry resumes the download. Leave empty to use the work directory.">
-            <TextInput @bind-Value="_model.DownloadDirectory" Placeholder="@Store.DownloadDirectory" />
-        </FormItem>
+        <div class="gog-settings">
+            <Card Panel Title="Imports">
+                <div class="gog-settings-row">
+                    <div>
+                        <label class="gog-settings-label" for="gog-work">Work directory</label>
+                        <div class="gog-settings-help">Games are extracted here while an import runs, and downloads and packages are kept here when they have no directory of their own. Each import needs room for its installer, the extracted game and the package at once.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <TextInput id="gog-work" @bind-Value="_model.WorkDirectory" Placeholder="@Store.WorkDirectory" Style="font-family: var(--lc-font-mono); font-size: 12px" />
+                        <div class="gog-caption">Empty uses <span class="gog-mono-inline">@Store.WorkDirectory</span></div>
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <label class="gog-settings-label" for="gog-downloads">Download directory</label>
+                        <div class="gog-settings-help">Installers are downloaded here. A failed import keeps them, so a retry resumes the download.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <TextInput id="gog-downloads" @bind-Value="_model.DownloadDirectory" Placeholder="@Store.DownloadDirectory" Style="font-family: var(--lc-font-mono); font-size: 12px" />
+                        <div class="gog-caption">Empty uses the work directory</div>
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <label class="gog-settings-label" for="gog-packages">Package directory</label>
+                        <div class="gog-settings-help">Packages are written here, from the extracted game, before the server copies the game's archive to its storage location. On another disk than the work directory, reading and writing no longer compete.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <TextInput id="gog-packages" @bind-Value="_model.PackageDirectory" Placeholder="@Store.PackageDirectory" Style="font-family: var(--lc-font-mono); font-size: 12px" />
+                        <div class="gog-caption">Empty uses the work directory</div>
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <label class="gog-settings-label" for="gog-concurrency">Imports at once</label>
+                        <div class="gog-settings-help">How many imports run side by side. The rest wait in the queue. Takes effect when the server restarts.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <NumberInput TValue="int" id="gog-concurrency" @bind-Value="_model.MaxConcurrentImports" Min="1" Max="8" Style="width: 120px" />
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <span class="gog-settings-label">Keep work files</span>
+                        <div class="gog-settings-help">Leave each import's downloads and extracted files in the work directory afterwards, for troubleshooting.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Switch @bind-Value="_model.KeepWorkFiles" aria-label="Keep work files" />
+                    </div>
+                </div>
+            </Card>
 
-        <FormItem Label="Work directory" Help="@($"Games are extracted here while an import runs, and downloads and packages are kept here when they have no directory of their own. Leave empty to use {Store.WorkDirectory}.")">
-            <TextInput @bind-Value="_model.WorkDirectory" Placeholder="@Store.WorkDirectory" />
-        </FormItem>
+            <Card Panel Title="Defaults in the library">
+                <div class="gog-settings-row">
+                    <div>
+                        <span class="gog-settings-label">Installer language</span>
+                        <div class="gog-settings-help">Offered first when importing. A game without an installer in this language falls back to English, then to any language.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Select TValue="string" Items="_languageItems" @bind-Value="_model.DefaultLanguage" aria-label="Installer language" />
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <span class="gog-settings-label">Storage location</span>
+                        <div class="gog-settings-help">Where the archives imports add are written.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Select TValue="Guid" Items="_storageItems" @bind-Value="_model.DefaultStorageLocationId" aria-label="Storage location" />
+                    </div>
+                </div>
+            </Card>
 
-        <FormItem Label="Package directory" Help="Packages are written here, from the extracted game, before the server copies the game's archive to its storage location. Leave empty to use the work directory.">
-            <TextInput @bind-Value="_model.PackageDirectory" Placeholder="@Store.PackageDirectory" />
-        </FormItem>
+            <Card Panel Title="Packages">
+                <div class="gog-settings-row">
+                    <div>
+                        <span class="gog-settings-label">Redistributables</span>
+                        <div class="gog-settings-help">Linked to every game an import adds or updates, so they are installed alongside it.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Select TValue="Guid" Items="_redistributableItems" Multiple Searchable @bind-Values="_model.Redistributables" Placeholder="None" aria-label="Redistributables" />
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <span class="gog-settings-label">Verify checksums</span>
+                        <div class="gog-settings-help">Check downloads against the checksums GOG publishes, and extracted files against those the installer records.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Switch @bind-Value="_model.VerifyChecksums" aria-label="Verify checksums" />
+                    </div>
+                </div>
+            </Card>
 
-        <FormItem Label="Imports at once" Help="Takes effect when the server restarts.">
-            <NumberInput TValue="int" @bind-Value="_model.MaxConcurrentImports" Min="1" Max="8" />
-        </FormItem>
-
-        <FormItem Label="Default installer language" Help="Offered first in the library. An import falls back to English, then to any language, when a game has no installer in the one asked for.">
-            <Select TValue="string" Items="_languageItems" @bind-Value="_model.DefaultLanguage" />
-        </FormItem>
-
-        <FormItem Label="Default storage location">
-            <Select TValue="Guid" Items="_storageItems" @bind-Value="_model.DefaultStorageLocationId" />
-        </FormItem>
-
-        <FormItem Label="Redistributables" Help="Linked to every game an import adds or updates, so they are installed alongside it.">
-            <Select TValue="Guid" Items="_redistributableItems" Multiple Searchable @bind-Values="_model.Redistributables" Placeholder="None" />
-        </FormItem>
-
-        <FormItem Label="Verify checksums" Help="Check downloads against the checksums GOG publishes, and extracted files against those the installer records.">
-            <Switch @bind-Value="_model.VerifyChecksums" />
-        </FormItem>
-
-        <FormItem Label="Keep work files" Help="Leave each import's downloads, extracted files and package in place afterwards, for troubleshooting.">
-            <Switch @bind-Value="_model.KeepWorkFiles" />
-        </FormItem>
-
-        <FormItem>
-            <Button Primary Submit>Save</Button>
-        </FormItem>
+            <div class="gog-settings-actions">
+                <Button Primary Submit Loading="_saving">Save</Button>
+                <span class="gog-caption">Changes apply to imports queued after saving.</span>
+            </div>
+        </div>
     </Form>
 </PageContent>
 

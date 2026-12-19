@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using Bunit;
+using LANCommander.Plugins.GOG.Api;
 using LANCommander.Plugins.GOG.Jobs;
 using LANCommander.Plugins.GOG.Pages;
 using LANCommander.Plugins.GOG.Storage;
@@ -221,6 +222,9 @@ public class UploadPageTests : BunitContext
         Services.AddSingleton(_uploads);
         Services.AddSingleton(settings);
         Services.AddSingleton<IStorageLocationProvider>(new FixedStorageLocations());
+        Services.AddSingleton(TestServices.Accounts(_directory.PluginPaths));
+        Services.AddSingleton(new GogLibraryCache());
+        Services.AddSingleton(new GogImportMapStore(_directory.PluginPaths));
     }
 
     protected override void Dispose(bool disposing)
@@ -231,29 +235,70 @@ public class UploadPageTests : BunitContext
             _directory.Dispose();
     }
 
-    [Fact]
+    [InstallerFact(SampleInstallers.CloseCombat2)]
     public async Task AnUploadedInstallerIsQueuedForImport()
     {
+        var installer = SampleInstallers.Find(SampleInstallers.CloseCombat2)!;
         var page = Render<UploadPage>();
 
         Assert.Contains(FixedStorageLocations.Path, page.Markup);
 
         var uploadId = UploadId(page);
 
-        await UploadAsync(page, uploadId, "setup_game.exe", "setup_game-1.bin");
+        await using (var content = File.OpenRead(installer))
+            await _uploads.SaveAsync(uploadId, Path.GetFileName(installer), content, CancellationToken.None);
 
-        page.FindAll("button").Single(button => button.TextContent.Trim() == "Import").Click();
+        await Uploaded(page, Path.GetFileName(installer));
+
+        // The page reads which game the installer holds before it is imported
+        Assert.Contains("Close Combat 2", page.Markup);
+        Assert.Contains("New game in LANCommander", page.Markup);
+
+        ImportButton(page).Click();
 
         var job = Assert.Single(_jobs.Jobs);
 
         Assert.Equal(uploadId, job.UploadId);
-        Assert.Equal("setup_game", job.Title);
+        Assert.Equal("Close Combat 2", job.Title);
         Assert.Equal(FixedStorageLocations.Id, job.StorageLocationId);
 
         // The page is ready for the next one, and leaves the queued upload alone.
         page.Dispose();
 
-        Assert.Equal(2, _uploads.Files(uploadId).Count);
+        Assert.Single(_uploads.Files(uploadId));
+    }
+
+    [Fact]
+    public async Task AnInstallerThatCannotBeReadIsNotImported()
+    {
+        var page = Render<UploadPage>();
+        var uploadId = UploadId(page);
+
+        await UploadAsync(page, uploadId, "setup_game.exe", "setup_game-1.bin");
+
+        Assert.Contains("This installer can't be read", page.Markup);
+        Assert.True(ImportButton(page).HasAttribute("disabled"));
+
+        ImportButton(page).Click();
+
+        Assert.Empty(_jobs.Jobs);
+    }
+
+    [Fact]
+    public async Task TheFileListSaysWhatEachFileIs()
+    {
+        var page = Render<UploadPage>();
+        var uploadId = UploadId(page);
+
+        await UploadAsync(page, uploadId, "setup_game-1.bin", "setup_game.exe");
+
+        var files = page.FindAll(".gog-file");
+
+        Assert.Equal(2, files.Count);
+        Assert.Contains("setup_game.exe", files[0].TextContent);
+        Assert.Contains("Installer", files[0].TextContent);
+        Assert.Contains("Part 1", files[1].TextContent);
+        Assert.Contains("2 files", page.Markup);
     }
 
     [Fact]
@@ -270,6 +315,9 @@ public class UploadPageTests : BunitContext
         Assert.Empty(_jobs.Jobs);
     }
 
+    private static AngleSharp.Dom.IElement ImportButton(IRenderedComponent<UploadPage> page)
+        => page.FindAll("button").Single(button => button.TextContent.Trim() == "Import");
+
     /// <summary>The upload the page's upload control is posting to.</summary>
     private static Guid UploadId(IRenderedComponent<UploadPage> page)
         => Guid.ParseExact(page.FindComponent<Upload>().Instance.Action.Split('/').Last(), "N");
@@ -283,9 +331,15 @@ public class UploadPageTests : BunitContext
         foreach (var name in names)
             await _uploads.SaveAsync(uploadId, name, new MemoryStream([1]), CancellationToken.None);
 
+        await Uploaded(page, names[^1]);
+    }
+
+    /// <summary>Tells the page a file has arrived, as the upload control does.</summary>
+    private static async Task Uploaded(IRenderedComponent<UploadPage> page, string name)
+    {
         var upload = page.FindComponent<Upload>().Instance;
 
-        await page.InvokeAsync(() => upload.OnUploaded.InvokeAsync(new UploadedFile("upload-0", names[^1], 1)));
+        await page.InvokeAsync(() => upload.OnUploaded.InvokeAsync(new UploadedFile("upload-0", name, 1)));
     }
 
     private sealed class FixedStorageLocations : IStorageLocationProvider

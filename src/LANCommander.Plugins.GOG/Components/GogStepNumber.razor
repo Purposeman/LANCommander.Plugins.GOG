@@ -1,0 +1,19 @@
+@* The number beside a step: a tick once it is done, filled while it is the one to do *@
+
+@if (Done)
+{
+    <span class="gog-step-num is-done" aria-label="@($"Step {Number}, done")"><Icon Type="IconType.Check" Bold /></span>
+}
+else
+{
+    <span class="@(Now ? "gog-step-num is-now" : "gog-step-num")" aria-current="@(Now ? "step" : null)">@Number</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public int Number { get; set; }
+
+    [Parameter] public bool Done { get; set; }
+
+    /// <summary>The step to do next.</summary>
+    [Parameter] public bool Now { get; set; }
+}

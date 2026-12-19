@@ -2,90 +2,158 @@
 @implements IDisposable
 @inject GogAccountStore Accounts
 @inject GogAccountLinker Linker
+@inject GogLibraryService Library
 @inject GogLibraryCache LibraryCache
 @inject NotificationService Notifications
 
-<PageHeader Title="GOG" Subtitle="Accounts" />
+<GogHeader Current="@GogRoutes.Accounts" />
 
 <PageContent>
-    <GogSectionNav Current="@GogRoutes.Accounts" />
+    <div class="gog-columns">
+        <section class="gog-section" aria-labelledby="gog-linked">
+            <h2 id="gog-linked" class="gog-kicker">Linked accounts</h2>
 
-    <Flex Vertical Gap="Gap.Large">
-        <Card Title="Link an account">
-            <Flex Vertical Gap="Gap.Medium">
-                <Typography>
-                    GOG only lets its own client sign in, so linking an account takes a copy and paste:
-                </Typography>
-                <ol style="margin: 0 0 0 20px; padding: 0">
-                    <li>Open the GOG sign-in page and sign in with the account you want to link.</li>
-                    <li>GOG then shows a mostly blank page. Copy its full address from the browser's address bar. It begins with <Typography Code>https://embed.gog.com/on_login_success</Typography> and contains <Typography Code>code=</Typography>.</li>
-                    <li>Paste the address below and link the account. The code in it only works once and expires after a few minutes.</li>
-                </ol>
-                <Flex Gap="Gap.Small" Align="Align.Center" Wrap>
-                    <Button Href="@GogAuthClient.LoginUrl" NewTab Icon="IconType.SignIn">Open GOG sign-in</Button>
-                    <TextInput @bind-Value="_pasted" Immediate Placeholder="https://embed.gog.com/on_login_success?origin=client&code=..." Style="flex: 1; min-width: 320px" OnEnter="LinkAsync" aria-label="Address after signing in" />
-                    <Button Primary OnClick="LinkAsync" Loading="_linking" Disabled="string.IsNullOrWhiteSpace(_pasted)">Link account</Button>
-                </Flex>
-                @if (_error is not null)
-                {
-                    <Alert Danger>@_error</Alert>
-                }
-            </Flex>
-        </Card>
+            @if (_accounts.Count == 0)
+            {
+                <Card>
+                    <Empty Small Title="No accounts linked yet" Description="Link a GOG account to start importing games." Icon="IconType.UserCircle" />
+                </Card>
+            }
 
-        <Table TItem="GogAccount" Items="_accounts" Key="account => account.Id" NoPaging EmptyText="No accounts linked yet" SettingsKey="plugin-gog-accounts">
-            <Columns>
-                <TemplateColumn TItem="GogAccount" Title="Account">
-                    <Flex Gap="Gap.Small" Align="Align.Center">
-                        <Avatar Src="@context.AvatarUrl" Name="@context.Username" ColorKey="@context.UserId" Small />
-                        <Typography Strong>@context.Username</Typography>
-                    </Flex>
-                </TemplateColumn>
-                <TemplateColumn TItem="GogAccount" Title="Status">
-                    @if (context.NeedsReauthentication)
-                    {
-                        <Flex Vertical Gap="Gap.None">
-                            <span><Tag Small Warning>Sign in again</Tag></span>
-                            @if (!string.IsNullOrEmpty(context.LastError))
+            @foreach (var account in _accounts)
+            {
+                <Card Class="@(account.NeedsReauthentication ? "gog-needs-attention" : null)">
+                    <div class="gog-account">
+                        <div class="gog-account-head">
+                            <Avatar Src="@account.AvatarUrl" Name="@account.Username" ColorKey="@account.UserId" Large />
+                            <div>
+                                <div class="gog-account-name">
+                                    @account.Username
+                                    @if (account.NeedsReauthentication)
+                                    {
+                                        <Tag Warning>Sign in again</Tag>
+                                    }
+                                    else
+                                    {
+                                        <Tag Success>Linked</Tag>
+                                    }
+                                </div>
+                                <div class="gog-meta" style="margin-top: 2px">
+                                    @if (LibraryCache.Count(account.Id) is { } count)
+                                    {
+                                        @GogFormat.Count(count, "game", "games")<text> · </text>
+                                    }
+                                    linked <LocalTime Value="account.LinkedOn.UtcDateTime" Format="d MMM yyyy" />
+                                </div>
+                            </div>
+                        </div>
+
+                        @if (account.NeedsReauthentication)
+                        {
+                            <Alert Warning>
+                                GOG no longer accepts this account's saved sign-in. Link it again to refresh its credentials.
+                            </Alert>
+                        }
+
+                        <div class="gog-account-actions">
+                            @if (account.NeedsReauthentication)
                             {
-                                <Typography Secondary Small>@context.LastError</Typography>
+                                <span class="gog-caption gog-mono-inline">@account.LastError</span>
                             }
-                        </Flex>
-                    }
-                    else
-                    {
-                        <Tag Small Success>Linked</Tag>
-                    }
-                </TemplateColumn>
-                <TemplateColumn TItem="GogAccount" Title="Linked" Width="200px">
-                    <LocalTime Value="context.LinkedOn.UtcDateTime" />
-                </TemplateColumn>
-                <ActionsColumn TItem="GogAccount">
-                    <Popconfirm OnConfirm="() => Remove(context)" Title="@($"Unlink {context.Username}?")" Description="Games already imported stay in LANCommander." OkText="Unlink" Danger>
-                        <Button Text Danger Icon="IconType.Trash" title="Unlink" />
-                    </Popconfirm>
-                </ActionsColumn>
-            </Columns>
-        </Table>
-    </Flex>
+                            else
+                            {
+                                <span class="gog-caption">
+                                    @(LibraryCache.ReadOn(account.Id) is { } readOn ? $"Library read {GogFormat.Ago(readOn)}" : "Library not read recently")
+                                </span>
+                                <Button Small Icon="IconType.ArrowClockwise" Loading="_refreshing.Contains(account.Id)" OnClick="() => RefreshAsync(account)">Refresh library</Button>
+                            }
+                            <Popconfirm OnConfirm="() => Remove(account)" Title="@($"Unlink {account.Username}?")" Description="Imported games will not be removed if you unlink this account." OkText="Unlink" Danger>
+                                <Button Small Text Danger Icon="IconType.LinkBreak">Unlink</Button>
+                            </Popconfirm>
+                        </div>
+                    </div>
+                </Card>
+            }
+        </section>
+
+        <Card Title="Link an account" Subtitle="About a minute">
+            <ol class="gog-steps">
+                <li class="gog-step">
+                    <GogStepNumber Number="1" Done="_openedSignIn || _code is not null" Now="!_openedSignIn && _code is null" />
+                    <div>
+                        <div class="gog-step-title">Sign in on GOG</div>
+                        <div class="gog-caption" style="margin-bottom: 10px">
+                            GOG has no official API for third party applications. You must sign in and paste the resulting link here.
+                        </div>
+                        <Button Small Href="@GogAuthClient.LoginUrl" NewTab Icon="IconType.SignIn" @onclick="() => _openedSignIn = true">Open GOG sign-in</Button>
+                    </div>
+                </li>
+                <li class="gog-step">
+                    <GogStepNumber Number="2" Done="_code is not null" />
+                    <div>
+                        <div class="gog-step-title">Copy the address GOG lands on</div>
+                        <div class="gog-caption">
+                            After authentication, GOG will show a blank page. Copy the URL from the address bar. It begins with
+                            <span class="gog-code">https://embed.gog.com/on_login_success</span> and contains <span class="gog-code">code=</span>.
+                        </div>
+                    </div>
+                </li>
+                <li class="gog-step">
+                    <GogStepNumber Number="3" Now="_openedSignIn || _code is not null" />
+                    <div>
+                        <div class="gog-step-title">Paste URL</div>
+                        <label class="gog-step-label" for="gog-paste">Authenticated URL</label>
+                        <div class="gog-paste">
+                            <TextInput id="gog-paste" Value="@_pasted" ValueChanged="PastedChanged" Immediate OnEnter="LinkAsync"
+                                       Placeholder="https://embed.gog.com/on_login_success?origin=client&code=..." />
+                            <Button Primary OnClick="LinkAsync" Loading="_linking" Disabled="_code is null">Link account</Button>
+                        </div>
+                        @if (_error is not null)
+                        {
+                            <div class="gog-caption gog-paste-note gog-danger-text"><Icon Type="IconType.WarningCircle" />@_error</div>
+                        }
+                        else if (_code is not null)
+                        {
+                            <div class="gog-caption gog-paste-note gog-success-text"><Icon Type="IconType.CheckCircle" />Found a sign-in code. It works once and expires after a few minutes.</div>
+                        }
+                        else if (!string.IsNullOrWhiteSpace(_pasted))
+                        {
+                            <div class="gog-caption gog-paste-note gog-warning-text"><Icon Type="IconType.WarningCircle" />There is no sign-in code in that. Copy the whole address, including <span class="gog-code">code=</span>.</div>
+                        }
+                    </div>
+                </li>
+            </ol>
+        </Card>
+    </div>
 </PageContent>
 
 @code {
     IReadOnlyList<GogAccount> _accounts = [];
+    readonly HashSet<Guid> _refreshing = [];
     string? _pasted;
+    string? _code;
     string? _error;
     bool _linking;
+    bool _openedSignIn;
 
     protected override void OnInitialized()
     {
         _accounts = Accounts.GetAll();
 
-        Accounts.Changed += OnAccountsChanged;
+        Accounts.Changed += OnChanged;
+        LibraryCache.Changed += OnChanged;
+    }
+
+    void PastedChanged(string? pasted)
+    {
+        _pasted = pasted;
+        _code = GogAuthClient.ParseCode(pasted ?? "");
+        _error = null;
     }
 
     async Task LinkAsync()
     {
-        if (_linking || string.IsNullOrWhiteSpace(_pasted))
+        if (_linking || _code is null || string.IsNullOrWhiteSpace(_pasted))
             return;
 
         _linking = true;
@@ -98,6 +166,8 @@
             LibraryCache.Invalidate(account.Id);
 
             _pasted = null;
+            _code = null;
+            _openedSignIn = false;
 
             Notifications.Success($"Linked {account.Username}");
         }
@@ -111,6 +181,27 @@
         }
     }
 
+    async Task RefreshAsync(GogAccount account)
+    {
+        _refreshing.Add(account.Id);
+
+        try
+        {
+            var (_, problems) = await Library.GetOwnedGamesAsync(account.Id, refresh: true);
+
+            if (problems.Count > 0)
+                Notifications.Warning($"Could not read the library of {account.Username}", string.Join(" ", problems));
+        }
+        catch (Exception exception)
+        {
+            Notifications.Error(exception, $"Could not read the library of {account.Username}");
+        }
+        finally
+        {
+            _refreshing.Remove(account.Id);
+        }
+    }
+
     void Remove(GogAccount account)
     {
         Accounts.Remove(account.Id);
@@ -119,7 +210,7 @@
         Notifications.Success($"Unlinked {account.Username}");
     }
 
-    void OnAccountsChanged()
+    void OnChanged()
         => InvokeAsync(() =>
         {
             _accounts = Accounts.GetAll();
@@ -127,5 +218,9 @@
             StateHasChanged();
         });
 
-    public void Dispose() => Accounts.Changed -= OnAccountsChanged;
+    public void Dispose()
+    {
+        Accounts.Changed -= OnChanged;
+        LibraryCache.Changed -= OnChanged;
+    }
 }

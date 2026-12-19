@@ -1,0 +1,102 @@
+@* The plugin's header: its name, the linked accounts, and a tab for each of its pages *@
+@implements IDisposable
+@inject GogAccountStore Accounts
+@inject GogImportJobService Jobs
+@inject GogLibraryCache LibraryCache
+
+<GogStyles />
+
+<header class="gog-header">
+    <div class="gog-header-top">
+        <span class="gog-plugin-mark" aria-hidden="true">GOG</span>
+        <div class="gog-header-heading">
+            <div class="gog-header-breadcrumb">Plugins / <b>GOG</b></div>
+            <h1 class="gog-header-title">GOG</h1>
+        </div>
+        @if (_accounts.Count > 0)
+        {
+            <a class="gog-header-accounts" href="@GogRoutes.Accounts">
+                <AvatarGroup Overflow="@Math.Max(0, _accounts.Count - MaxAvatars)">
+                    @foreach (var account in _accounts.Take(MaxAvatars))
+                    {
+                        <Avatar Src="@account.AvatarUrl" Name="@account.Username" ColorKey="@account.UserId" Small />
+                    }
+                </AvatarGroup>
+                <span class="gog-caption">@(_accounts.Count == 1 ? "1 account linked" : $"{_accounts.Count} accounts linked")</span>
+            </a>
+        }
+    </div>
+
+    <nav class="gog-tabs" aria-label="GOG sections">
+        @foreach (var (href, label, icon) in Sections)
+        {
+            <a class="@(href == Current ? "gog-tab is-active" : "gog-tab")" href="@href" aria-current="@(href == Current ? "page" : null)">
+                <Icon Type="icon" />
+                @label
+                @if (href == GogRoutes.Library && _owned is { } owned)
+                {
+                    <Badge Count="owned" Neutral />
+                }
+                else if (href == GogRoutes.Imports && _active > 0)
+                {
+                    <Badge Count="_active" title="@(_active == 1 ? "1 import waiting or running" : $"{_active} imports waiting or running")" />
+                }
+                else if (href == GogRoutes.Accounts && _accounts.Any(account => account.NeedsReauthentication))
+                {
+                    <Badge Warning aria-label="An account has to be signed in again" title="An account has to be signed in again" />
+                }
+            </a>
+        }
+    </nav>
+</header>
+
+@code {
+    /// <summary>The route of the page this sits on.</summary>
+    [Parameter, EditorRequired] public string Current { get; set; } = GogRoutes.Library;
+
+    const int MaxAvatars = 4;
+
+    static readonly (string Href, string Label, IconType Icon)[] Sections =
+    [
+        (GogRoutes.Library, "Library", IconType.Storefront),
+        (GogRoutes.Upload, "Upload", IconType.UploadSimple),
+        (GogRoutes.Imports, "Imports", IconType.ListChecks),
+        (GogRoutes.Accounts, "Accounts", IconType.UserCircle),
+        (GogRoutes.Settings, "Settings", IconType.Gear),
+    ];
+
+    IReadOnlyList<GogAccount> _accounts = [];
+    int? _owned;
+    int _active;
+
+    protected override void OnInitialized()
+    {
+        Read();
+
+        Accounts.Changed += OnChanged;
+        Jobs.Changed += OnChanged;
+        LibraryCache.Changed += OnChanged;
+    }
+
+    void Read()
+    {
+        _accounts = Accounts.GetAll();
+        _owned = LibraryCache.DistinctCount();
+        _active = Jobs.Jobs.Count(job => job.Stage.IsActive());
+    }
+
+    void OnChanged()
+        => InvokeAsync(() =>
+        {
+            Read();
+
+            StateHasChanged();
+        });
+
+    public void Dispose()
+    {
+        Accounts.Changed -= OnChanged;
+        Jobs.Changed -= OnChanged;
+        LibraryCache.Changed -= OnChanged;
+    }
+}

@@ -41,6 +41,8 @@ public sealed class GogImportWorker(
             concurrency = 1;
         }
 
+        jobs.Concurrency = concurrency;
+
         await Task.WhenAll(Enumerable.Range(0, concurrency).Select(_ => ConsumeAsync(stoppingToken)));
     }
 

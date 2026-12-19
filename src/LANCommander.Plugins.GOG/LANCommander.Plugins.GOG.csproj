@@ -5,6 +5,12 @@
     <Title>GOG</Title>
     <Version>0.1.0</Version>
     <PackageTags>lancommander;lancommander-plugin;gog</PackageTags>
+    <!--
+      Shown by the server after an update installs this version, under its own "## GOG <version>"
+      heading, so the notes use ### and smaller. Only the newest version's notes are shown, so they
+      cover everything since the last stable release.
+    -->
+    <PackageReleaseNotes>$([System.IO.File]::ReadAllText("$(MSBuildProjectDirectory)/RELEASENOTES.md"))</PackageReleaseNotes>
     <!-- An unresolved component tag silently renders as a raw HTML element; fail the build instead -->
     <WarningsAsErrors>$(WarningsAsErrors);RZ10012</WarningsAsErrors>
     <!--

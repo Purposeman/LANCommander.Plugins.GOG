@@ -64,6 +64,12 @@ public sealed class GogImportJobService
         Load();
     }
 
+    /// <summary>
+    /// How many imports run at once, as the worker settled when it started; 0 until then. The
+    /// setting only takes effect on a restart, so this can differ from it.
+    /// </summary>
+    public int Concurrency { get; internal set; }
+
     /// <summary>Raised after any import changes. May be raised on any thread.</summary>
     public event Action? Changed;
 

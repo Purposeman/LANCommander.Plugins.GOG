@@ -12,8 +12,8 @@ using Microsoft.Extensions.Logging;
 [assembly: LANCommanderPlugin(
     typeof(LANCommander.Plugins.GOG.GogPlugin),
     Id = LANCommander.Plugins.GOG.GogPlugin.PluginId,
-    // IPackageImporter and IStorageLocationProvider arrived in 2.2.0; -0 admits its prereleases
-    MinHostVersion = "2.2.0-0",
+    // Built against 2.2.0, whose API the plugin binds to at runtime; 2.2.0 prereleases changed it
+    MinHostVersion = "2.2.0",
     Hosts = PluginHost.Server)]
 
 namespace LANCommander.Plugins.GOG;
@@ -71,6 +71,7 @@ public sealed class GogPlugin : IPlugin
             provider.GetRequiredService<GogPluginPaths>(),
             provider.GetRequiredService<ILogger<GogImportJobService>>()));
         services.AddSingleton<GogLibraryCache>(_ => new GogLibraryCache());
+        services.AddSingleton<GogInstallerCatalog>(_ => new GogInstallerCatalog());
 
         var userAgent = new ProductInfoHeaderValue("LANCommander-GOG", typeof(GogPlugin).Assembly.GetName().Version?.ToString(3) ?? "0");
 
@@ -80,6 +81,7 @@ public sealed class GogPlugin : IPlugin
 
         services.AddTransient<GogSessionManager>();
         services.AddTransient<GogLibraryService>();
+        services.AddTransient<GogInstallerLookup>();
         services.AddTransient<GogAccountLinker>();
         services.AddScoped<IGogImportExecutor, GogImportExecutor>();
     }

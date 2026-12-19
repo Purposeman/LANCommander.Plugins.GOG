@@ -1,118 +1,285 @@
 @page "/Plugins/GOG/Imports"
 @implements IDisposable
 @inject GogImportJobService Jobs
+@inject GogAccountStore Accounts
+@inject GogLibraryCache LibraryCache
+@inject GogSettingsStore Settings
 
-<PageHeader Title="GOG" Subtitle="Imports">
-    <Extra>
-        <Button Icon="IconType.Trash" OnClick="() => Jobs.ClearFinished()" Disabled="!_jobs.Any(job => job.Stage.IsFinished())">Clear finished</Button>
-    </Extra>
-</PageHeader>
+<GogHeader Current="@GogRoutes.Imports" />
 
 <PageContent>
-    <GogSectionNav Current="@GogRoutes.Imports" />
+    @if (_jobs.Count == 0)
+    {
+        <Empty Title="Nothing has been imported yet" Description="Imported and uploaded games will show here." Icon="IconType.ListChecks">
+            <Button Primary Href="@GogRoutes.Library" Icon="IconType.Storefront">Library</Button>
+        </Empty>
+    }
+    else
+    {
+        <div class="gog-stack">
+            @if (_running.Count > 0 || _queued.Count > 0)
+            {
+                <section class="gog-section" aria-labelledby="gog-running">
+                    <div class="gog-section-head" style="align-items: baseline">
+                        <h2 id="gog-running" class="gog-kicker">In progress</h2>
+                        <span class="gog-caption">
+                            @_running.Count of @GogFormat.Count(Slots, "import slot", "import slots") in use · <a href="@GogRoutes.Settings">Change in Settings</a>
+                        </span>
+                    </div>
 
-    <Table TItem="GogImportJobSnapshot" Items="_jobs" Key="job => job.Id" NoPaging EmptyText="Nothing has been imported yet" SettingsKey="plugin-gog-imports">
-        <Columns>
-            <TemplateColumn TItem="GogImportJobSnapshot" Title="Game">
-                <Flex Vertical Gap="Gap.None">
-                    <Typography Strong>@context.Title</Typography>
-                    <Typography Secondary Small>
-                        @(context.InstallerVersion is { Length: > 0 } version ? $"{version} · " : "")@(context.UploadId is null ? context.Language : "uploaded") · queued <LocalTime Value="context.CreatedOn.UtcDateTime" />
-                    </Typography>
-                </Flex>
-            </TemplateColumn>
-            <TemplateColumn TItem="GogImportJobSnapshot" Title="Status" Width="130px">
-                <Tag Small Success="@(context.Stage == GogImportStage.Completed)" Danger="@(context.Stage == GogImportStage.Failed)" Info="@(context.Stage.IsActive() && context.Stage != GogImportStage.Queued)">
-                    @GogFormat.StageLabel(context.Stage)
-                </Tag>
-            </TemplateColumn>
-            <TemplateColumn TItem="GogImportJobSnapshot" Title="Progress" Width="40%">
-                @if (context.Stage.IsActive() && context.Stage != GogImportStage.Queued)
-                {
-                    <Flex Vertical Gap="Gap.None">
-                        <Progress Value="@((context.Progress ?? 0) * 100)" Indeterminate="context.Progress is null" NoValue />
-                        <Typography Secondary Small>@Detail(context)</Typography>
-                    </Flex>
-                }
-                else if (context.Stage == GogImportStage.Failed)
-                {
-                    <Typography Danger Small>@context.Error</Typography>
-                }
-                else if (context.Stage == GogImportStage.Completed && context.CompletedOn is { } completed && context.StartedOn is { } started)
-                {
-                    <Typography Secondary Small>Finished in @GogFormat.Duration(completed - started)</Typography>
-                }
+                    @foreach (var job in _running)
+                    {
+                        <Card>
+                            <div class="gog-job">
+                                <div class="gog-job-head">
+                                    <GogCover Src="@Cover(job)" Key="@CoverKey(job)" Large />
+                                    <div class="gog-job-heading">
+                                        <div class="gog-job-title">@job.Title <Tag Primary>@GogFormat.StageLabel(job.Stage)</Tag></div>
+                                        <div class="gog-meta" style="margin-top: 3px">
+                                            @Meta(job, from: true) · queued <LocalTime Value="job.CreatedOn.UtcDateTime" Format="HH:mm" />
+                                        </div>
+                                    </div>
+                                    <Button Small Danger Icon="IconType.X" OnClick="() => Jobs.Cancel(job.Id)">Cancel</Button>
+                                </div>
 
-                @if (context.Warnings.Count > 0)
-                {
-                    <details style="margin-top: 4px">
-                        <summary><Typography Warning Small>@(context.Warnings.Count == 1 ? "1 warning" : $"{context.Warnings.Count} warnings")</Typography></summary>
-                        <ul style="margin: 4px 0 0 16px; padding: 0">
-                            @foreach (var warning in context.Warnings)
+                                @{ var stages = StagesFor(job); var current = Array.IndexOf(stages, job.Stage); }
+                                <ol class="gog-stepper" style="--gog-steps: @stages.Length" aria-label="Import stages">
+                                    @for (var i = 0; i < stages.Length; i++)
+                                    {
+                                        var state = i < current ? "gog-stage is-done" : i == current ? "gog-stage is-now" : "gog-stage";
+                                        <li class="@state" aria-current="@(i == current ? "step" : null)" style="@(i == current ? $"--gog-stage-progress: {Percent(job.Progress)}%" : null)">
+                                            <i></i>@GogFormat.StageLabel(stages[i])
+                                        </li>
+                                    }
+                                </ol>
+
+                                <div style="display: flex; flex-direction: column; gap: 8px">
+                                    @if (job.Progress is { } progress)
+                                    {
+                                        <div class="gog-progress is-lg" role="progressbar" aria-valuenow="@Percent(progress)" aria-valuemin="0" aria-valuemax="100" aria-label="@($"{GogFormat.StageLabel(job.Stage)} progress")">
+                                            <i style="width: @Percent(progress)%"></i>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <Progress Indeterminate NoValue />
+                                    }
+                                    <div class="gog-progress-detail">
+                                        <span class="gog-mono gog-secondary">@Transfer(job)</span>
+                                        <span class="gog-mono">@Remaining(job)</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </Card>
+                    }
+
+                    @if (_queued.Count > 0)
+                    {
+                        <Card Class="gog-queue">
+                            @for (var i = 0; i < _queued.Count; i++)
                             {
-                                <li><Typography Small>@warning</Typography></li>
+                                var job = _queued[i];
+                                // Child content renders after the loop has moved on, so it needs its own copy
+                                var place = i == 0 ? "Queued · next" : $"Queued · {Ordinal(i + 1)}";
+                                <div class="gog-queue-row">
+                                    <GogCover Src="@Cover(job)" Key="@CoverKey(job)" Small />
+                                    <div class="gog-queue-title">
+                                        <div class="gog-title">@job.Title</div>
+                                        <div class="gog-meta">@Meta(job, from: true)</div>
+                                    </div>
+                                    <Tag>@place</Tag>
+                                    <span class="gog-caption" style="min-width: 150px">Starts when a slot is free</span>
+                                    <Button Small Text Icon="IconType.X" title="@($"Cancel {job.Title}")" aria-label="@($"Cancel {job.Title}")" OnClick="() => Jobs.Cancel(job.Id)" />
+                                </div>
                             }
-                        </ul>
-                    </details>
-                }
-            </TemplateColumn>
-            <ActionsColumn TItem="GogImportJobSnapshot" Width="160px">
-                @if (context.Stage == GogImportStage.Completed && context.GameId is { } gameId)
-                {
-                    <Button Text Small Href="@($"/Games/{gameId}")">Open game</Button>
-                }
-                @if (context.Stage.IsActive())
-                {
-                    <Button Text Small Danger Icon="IconType.X" title="Cancel" OnClick="() => Jobs.Cancel(context.Id)" />
-                }
-                @if (context.Stage is GogImportStage.Failed or GogImportStage.Cancelled)
-                {
-                    <Button Text Small Icon="IconType.ArrowClockwise" OnClick="() => Jobs.Retry(context.Id)">Retry</Button>
-                }
-                @if (context.Stage.IsFinished())
-                {
-                    <Button Text Small Icon="IconType.Trash" title="Remove" OnClick="() => Jobs.Remove(context.Id)" />
-                }
-            </ActionsColumn>
-        </Columns>
-    </Table>
+                        </Card>
+                    }
+                </section>
+            }
+
+            @if (_finished.Count > 0)
+            {
+                <section class="gog-section" aria-labelledby="gog-history">
+                    <div class="gog-section-head">
+                        <h2 id="gog-history" class="gog-kicker">History</h2>
+                        <Badge Count="_finished.Count" Neutral />
+                        <div class="gog-spacer"></div>
+                        <Button Small Icon="IconType.Trash" OnClick="() => Jobs.ClearFinished()">Clear finished</Button>
+                    </div>
+
+                    <Table TItem="GogImportJobSnapshot" Items="_finished" Key="job => job.Id" PageSize="25" SettingsKey="plugin-gog-imports">
+                        <Columns>
+                            <TemplateColumn TItem="GogImportJobSnapshot" Title="Game">
+                                <div class="gog-title-cell">
+                                    <GogCover Src="@Cover(context)" Key="@CoverKey(context)" />
+                                    <div>
+                                        <div class="gog-title">@context.Title</div>
+                                        <div class="gog-meta">@Meta(context, from: false)</div>
+                                    </div>
+                                </div>
+                            </TemplateColumn>
+                            <TemplateColumn TItem="GogImportJobSnapshot" Title="Result" Width="34%">
+                                <div style="padding: 10px 0">
+                                    <Tag Success="@(context.Stage == GogImportStage.Completed)" Danger="@(context.Stage == GogImportStage.Failed)">
+                                        @GogFormat.StageLabel(context.Stage)
+                                    </Tag>
+                                    @if (context.Stage == GogImportStage.Failed && !string.IsNullOrEmpty(context.Error))
+                                    {
+                                        <div class="gog-caption gog-danger-text" style="margin-top: 6px">@context.Error</div>
+                                    }
+                                    @if (context.Warnings.Count > 0)
+                                    {
+                                        <details class="gog-warnings">
+                                            <summary class="gog-caption gog-warning-text">@GogFormat.Count(context.Warnings.Count, "warning", "warnings")</summary>
+                                            <ul>
+                                                @foreach (var warning in context.Warnings)
+                                                {
+                                                    <li class="gog-caption gog-secondary">@warning</li>
+                                                }
+                                            </ul>
+                                        </details>
+                                    }
+                                </div>
+                            </TemplateColumn>
+                            <TemplateColumn TItem="GogImportJobSnapshot" Title="Finished" Width="150px">
+                                @if (context.CompletedOn is { } completed)
+                                {
+                                    <span class="gog-meta"><LocalTime Value="completed.UtcDateTime" Format="d MMM HH:mm" /></span>
+                                }
+                            </TemplateColumn>
+                            <TemplateColumn TItem="GogImportJobSnapshot" Title="Took" Width="100px">
+                                @if (context.CompletedOn is { } completed && context.StartedOn is { } started)
+                                {
+                                    <span class="gog-mono">@GogFormat.Duration(completed - started)</span>
+                                }
+                            </TemplateColumn>
+                            <TemplateColumn TItem="GogImportJobSnapshot" Title="Actions" HideTitle Width="170px">
+                                <div class="gog-row-actions">
+                                    @if (context.Stage == GogImportStage.Completed && context.GameId is { } gameId)
+                                    {
+                                        <Button ExtraSmall Text Href="@($"/Games/{gameId}")">Open game</Button>
+                                    }
+                                    @if (context.Stage is GogImportStage.Failed or GogImportStage.Cancelled)
+                                    {
+                                        <Button ExtraSmall Icon="IconType.ArrowClockwise" OnClick="() => Jobs.Retry(context.Id)">Retry</Button>
+                                    }
+                                    <Button ExtraSmall Text Icon="IconType.Trash" title="Remove from history" aria-label="@($"Remove {context.Title} from history")" OnClick="() => Jobs.Remove(context.Id)" />
+                                </div>
+                            </TemplateColumn>
+                        </Columns>
+                    </Table>
+                </section>
+            }
+        </div>
+    }
 </PageContent>
 
 @code {
+    static readonly GogImportStage[] GogStages =
+        [GogImportStage.Resolving, GogImportStage.Downloading, GogImportStage.Extracting, GogImportStage.Packaging, GogImportStage.Importing];
+
+    // An uploaded installer is already here, so there is nothing to look up or download
+    static readonly GogImportStage[] UploadStages =
+        [GogImportStage.Extracting, GogImportStage.Packaging, GogImportStage.Importing];
+
     IReadOnlyList<GogImportJobSnapshot> _jobs = [];
+    List<GogImportJobSnapshot> _running = [];
+    List<GogImportJobSnapshot> _queued = [];
+    List<GogImportJobSnapshot> _finished = [];
+    IReadOnlyList<GogAccount> _accounts = [];
+
+    /// <summary>How many imports run at once: what the worker started with, else the setting.</summary>
+    int Slots => Jobs.Concurrency > 0 ? Jobs.Concurrency : Settings.Current.MaxConcurrentImports;
 
     protected override void OnInitialized()
     {
-        _jobs = Jobs.Jobs;
+        Read();
 
         Jobs.Changed += OnJobsChanged;
     }
 
-    static string Detail(GogImportJobSnapshot job)
+    void Read()
+    {
+        _jobs = Jobs.Jobs;
+        _accounts = Accounts.GetAll();
+        _running = _jobs.Where(job => job.Stage.IsActive() && job.Stage != GogImportStage.Queued).OrderBy(job => job.StartedOn).ToList();
+        // Oldest first: the order they will start in
+        _queued = _jobs.Where(job => job.Stage == GogImportStage.Queued).OrderBy(job => job.CreatedOn).ToList();
+
+        var finished = _jobs.Where(job => job.Stage.IsFinished()).OrderByDescending(job => job.CompletedOn ?? job.CreatedOn).ToList();
+
+        // The table reloads whenever it is handed a new list, which would lose its page
+        if (!finished.SequenceEqual(_finished))
+            _finished = finished;
+    }
+
+    static GogImportStage[] StagesFor(GogImportJobSnapshot job) => job.UploadId is null ? GogStages : UploadStages;
+
+    string? Cover(GogImportJobSnapshot job) => LibraryCache.Find(job.ProductId)?.ImageUrl;
+
+    static string CoverKey(GogImportJobSnapshot job) => string.IsNullOrEmpty(job.ProductId) ? job.Title : job.ProductId;
+
+    string Meta(GogImportJobSnapshot job, bool from)
     {
         var parts = new List<string>();
 
-        if (!string.IsNullOrEmpty(job.Message))
-            parts.Add(job.Message);
+        if (job.InstallerVersion is { Length: > 0 } version)
+            parts.Add(version);
 
-        if (job.Stage == GogImportStage.Downloading && job.BytesTotal > 0)
+        if (job.UploadId is not null)
         {
-            parts.Add($"{GogFormat.Bytes(job.BytesCompleted)} of {GogFormat.Bytes(job.BytesTotal)}");
+            parts.Add("Uploaded installer");
+        }
+        else
+        {
+            parts.Add(GogFormat.LanguageName(job.Language));
 
-            if (job.BytesPerSecond is > 0 and var speed)
-            {
-                parts.Add($"{GogFormat.Bytes(speed)}/s");
-                parts.Add($"{GogFormat.Duration(TimeSpan.FromSeconds((job.BytesTotal - job.BytesCompleted) / speed))} left");
-            }
+            if (_accounts.FirstOrDefault(account => account.Id == job.AccountId) is { } account)
+                parts.Add(from ? $"from {account.Username}" : account.Username);
         }
 
         return string.Join(" · ", parts);
     }
 
+    static string Percent(double? fraction) => ((fraction ?? 0) * 100).ToString("0.#", CultureInfo.InvariantCulture);
+
+    static string Transfer(GogImportJobSnapshot job)
+    {
+        if (job.Stage == GogImportStage.Downloading && job.BytesTotal > 0)
+        {
+            var transfer = $"{GogFormat.Bytes(job.BytesCompleted)} of {GogFormat.Bytes(job.BytesTotal)}";
+
+            return job.BytesPerSecond is > 0 and var speed ? $"{transfer} · {GogFormat.Bytes(speed)}/s" : transfer;
+        }
+
+        return job.Message ?? "";
+    }
+
+    static string Remaining(GogImportJobSnapshot job)
+    {
+        var parts = new List<string>();
+
+        if (job.Stage == GogImportStage.Downloading && job.BytesTotal > 0 && job.BytesPerSecond is > 0 and var speed)
+            parts.Add($"{GogFormat.Duration(TimeSpan.FromSeconds((job.BytesTotal - job.BytesCompleted) / speed))} left");
+
+        if (job.Stage == GogImportStage.Downloading && !string.IsNullOrEmpty(job.Message))
+            parts.Add(job.Message);
+        else if (job.InstallerName is { Length: > 0 } installer)
+            parts.Add(installer);
+
+        return string.Join(" · ", parts);
+    }
+
+    static string Ordinal(int number) => (number % 100) switch
+    {
+        11 or 12 or 13 => $"{number}th",
+        _ => (number % 10) switch { 1 => $"{number}st", 2 => $"{number}nd", 3 => $"{number}rd", _ => $"{number}th" },
+    };
+
     void OnJobsChanged()
         => InvokeAsync(() =>
         {
-            _jobs = Jobs.Jobs;
+            Read();
 
             StateHasChanged();
         });

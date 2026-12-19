@@ -2,21 +2,18 @@
 @implements IDisposable
 @inject GogAccountStore Accounts
 @inject GogLibraryService Library
+@inject GogLibraryCache LibraryCache
+@inject GogInstallerCatalog Installers
+@inject GogInstallerLookup InstallerLookup
 @inject GogImportJobService Jobs
 @inject GogImportMapStore Imported
 @inject GogSettingsStore Settings
 @inject IStorageLocationProvider StorageLocations
 @inject NotificationService Notifications
 
-<PageHeader Title="GOG" Subtitle="Import games from linked GOG accounts">
-    <Extra>
-        <Button Icon="IconType.ArrowClockwise" OnClick="() => LoadAsync(refresh: true)" Loading="_loading" Disabled="_accounts.Count == 0">Refresh</Button>
-    </Extra>
-</PageHeader>
+<GogHeader Current="@GogRoutes.Library" />
 
 <PageContent>
-    <GogSectionNav Current="@GogRoutes.Library" />
-
     @if (_accounts.Count == 0)
     {
         <Empty Title="No GOG accounts linked" Description="Link a GOG account to see the games it owns." Icon="IconType.Storefront">
@@ -25,100 +22,259 @@
     }
     else
     {
-        @foreach (var problem in _problems)
-        {
-            <Alert Warning Style="margin-bottom: 12px">@problem</Alert>
-        }
+        <div class="gog-stack gog-library">
+            @foreach (var account in _accounts.Where(account => account.NeedsReauthentication))
+            {
+                <Alert Warning Title="@($"{account.Username} needs to sign in again")">
+                    <ChildContent>
+                        GOG stopped accepting this account's sign-in, so its games are missing here. Imports queued from it will fail until it is linked again.
+                    </ChildContent>
+                    <Action><a href="@GogRoutes.Accounts">Sign in again</a></Action>
+                </Alert>
+            }
 
-        <Table TItem="GogOwnedProduct"
-               Items="_games"
-               Key="game => game.ProductId"
-               Selectable
-               @bind-Values="_selected"
-               RowSelectable="CanImport"
-               Searchable
-               SearchText="game => game.Title"
-               SearchPlaceholder="Search games"
-               ShowTotal
-               PageSize="50"
-               EmptyText="@(_loading ? "Reading library" : "No games found")"
-               SettingsKey="plugin-gog-library">
-            <RightToolbar>
-                <Select TValue="Guid" Items="_accountItems" Value="_accountId" ValueChanged="AccountChangedAsync" aria-label="Account" Style="width: 180px" />
-                <Select TValue="string" Items="_languageItems" @bind-Value="_language" aria-label="Installer language" Style="width: 150px" />
-                <Select TValue="Guid" Items="_storageItems" @bind-Value="_storageLocationId" aria-label="Storage location" Style="width: 220px" />
-                <Button Primary Icon="IconType.DownloadSimple" OnClick="ImportSelected" Disabled="_selected.Count == 0">
-                    Import @(_selected.Count > 0 ? _selected.Count.ToString(CultureInfo.CurrentCulture) : "") selected
-                </Button>
-            </RightToolbar>
-            <Columns>
-                <TemplateColumn TItem="GogOwnedProduct" Title="Cover" Width="110px" HideTitle>
-                    @if (context.ImageUrl is { } image)
-                    {
-                        <Image Src="@image" Alt="@context.Title" Width="98" Height="55" Cover Rounded />
-                    }
-                </TemplateColumn>
-                <TemplateColumn TItem="GogOwnedProduct" Title="Title">
-                    <Flex Vertical Gap="Gap.None">
-                        <Typography Strong>@context.Title</Typography>
-                        <Typography Secondary Small>
-                            @Platforms(context)
-                            @if (_accountId == Guid.Empty && _accounts.Count > 1)
+            @foreach (var problem in _problems)
+            {
+                <Alert Warning>@problem</Alert>
+            }
+
+            <div class="gog-stats">
+                <Card>
+                    <Statistic Title="Owned on GOG" Value="@_games.Count.ToString("N0")"
+                               Delta="@(_readableAccounts switch { 0 => null, 1 => "on 1 account", _ => $"across {_readableAccounts} accounts" })" />
+                </Card>
+                <Card>
+                    <Statistic Title="Imported" Value="@_importedCount.ToString("N0")" Delta="in LANCommander"
+                               Usage="@(_games.Count == 0 ? 0 : 100.0 * _importedCount / _games.Count)" />
+                </Card>
+                <Card>
+                    <Statistic Title="Updates on GOG" Delta="newer installers">
+                        <span class="@(_counts[Filter.Updates] > 0 ? "gog-warning-text" : null)">@_counts[Filter.Updates].ToString("N0")</span>
+                    </Statistic>
+                </Card>
+                <Card>
+                    <div class="lc-statistic">
+                        <div class="lc-statistic-title">Importing</div>
+                        <div class="lc-statistic-row">
+                            <span class="lc-statistic-value">@_activeCount.ToString("N0")</span>
+                            <a class="lc-statistic-delta" href="@GogRoutes.Imports">View imports</a>
+                        </div>
+                    </div>
+                </Card>
+            </div>
+
+            <section class="gog-section" aria-label="Games">
+                <Table TItem="GogOwnedProduct"
+                       Items="_rows"
+                       Key="game => game.ProductId"
+                       Selectable
+                       Values="_selected"
+                       ValuesChanged="SelectionChanged"
+                       RowSelectable="CanImport"
+                       RowMark="@(game => game.Windows ? null : "dim")"
+                       Searchable
+                       SearchText="game => game.Title"
+                       SearchPlaceholder="Search games"
+                       TotalChanged="total => _shown = total"
+                       PageSize="50"
+                       EmptyText="@(_loading ? "Reading the library from GOG" : "No games here")"
+                       SettingsKey="plugin-gog-library">
+                    <LeftToolbar>
+                        <div class="gog-segmented" role="group" aria-label="Show">
+                            @foreach (var (filter, label) in Filters)
                             {
-                                <text> · @AccountName(context.AccountId)</text>
+                                <button type="button" class="@(_filter == filter ? "gog-seg is-active" : "gog-seg")" aria-pressed="@(_filter == filter ? "true" : "false")" @onclick="() => FilterBy(filter)">
+                                    @label<span class="gog-seg-count">@_counts[filter].ToString("N0")</span>
+                                </button>
                             }
-                        </Typography>
-                    </Flex>
-                </TemplateColumn>
-                <TemplateColumn TItem="GogOwnedProduct" Title="Status" Width="220px">
-                    @if (ActiveJob(context.ProductId) is { } job)
+                        </div>
+                    </LeftToolbar>
+                    <RightToolbar>
+                        @if (_accounts.Count > 1)
+                        {
+                            <Select TValue="Guid" Items="_accountItems" Value="_accountId" ValueChanged="AccountChangedAsync" Small aria-label="Account" Style="width: 170px" />
+                        }
+                        <Button Small Icon="IconType.ArrowClockwise" OnClick="() => LoadAsync(refresh: true)" Loading="_loading">Refresh</Button>
+                    </RightToolbar>
+                    <Columns>
+                        <TemplateColumn TItem="GogOwnedProduct" Title="Game">
+                            <div class="gog-title-cell">
+                                <GogCover Src="@context.ImageUrl" Key="@context.ProductId" />
+                                <div>
+                                    <div class="gog-title">@context.Title</div>
+                                    <div class="gog-meta">@Meta(context)</div>
+                                </div>
+                            </div>
+                        </TemplateColumn>
+                        <TemplateColumn TItem="GogOwnedProduct" Title="GOG installer" Width="190px">
+                            @{ var installer = Installers.Find(context.ProductId, _language); }
+                            @if (StateOf(context) == RowState.Update && _imported.GetValueOrDefault(context.ProductId) is { } record)
+                            {
+                                <span class="gog-update">@record.Version <span aria-label="to">→</span> <b>@installer?.Version</b></span>
+                            }
+                            else if (installer?.Version is { Length: > 0 } version)
+                            {
+                                <span class="gog-mono">@version</span>
+                            }
+                        </TemplateColumn>
+                        <TemplateColumn TItem="GogOwnedProduct" Title="Size" Width="110px">
+                            @if (Installers.Find(context.ProductId, _language) is { Size: > 0 } sized)
+                            {
+                                <span class="gog-mono">@GogFormat.Bytes(sized.Size)</span>
+                            }
+                        </TemplateColumn>
+                        <TemplateColumn TItem="GogOwnedProduct" Title="Status" Width="190px">
+                            @switch (StateOf(context))
+                            {
+                                case RowState.Importing when ActiveJob(context.ProductId) is { } job:
+                                    <Tag Primary>@GogFormat.StageLabel(job.Stage)@(job.Progress is { } progress ? $" {progress * 100:0}%" : "")</Tag>
+                                    @if (job.Progress is { } fraction)
+                                    {
+                                        <div class="gog-progress" style="margin-top: 7px; width: 150px"><i style="width: @((fraction * 100).ToString("0.#", CultureInfo.InvariantCulture))%"></i></div>
+                                    }
+                                    break;
+                                case RowState.Queued:
+                                    <Tag>Queued</Tag>
+                                    break;
+                                case RowState.Imported:
+                                    <Tag Success>Imported</Tag>
+                                    break;
+                                case RowState.Update:
+                                    <Tag Warning>Update available</Tag>
+                                    break;
+                                case RowState.NoWindows:
+                                    <Tag>No Windows installer</Tag>
+                                    break;
+                                default:
+                                    <span class="gog-meta">Not imported</span>
+                                    break;
+                            }
+                        </TemplateColumn>
+                        <TemplateColumn TItem="GogOwnedProduct" Title="Actions" HideTitle Width="120px">
+                            <div class="gog-row-actions">
+                                @switch (StateOf(context))
+                                {
+                                    case RowState.Imported when _imported.GetValueOrDefault(context.ProductId) is { } record:
+                                        <Button ExtraSmall Text Href="@($"/Games/{record.GameId}")">Open game</Button>
+                                        break;
+                                    case RowState.Update:
+                                        <Button ExtraSmall OnClick="() => Import([context])">Update</Button>
+                                        break;
+                                    case RowState.New:
+                                        <Button ExtraSmall OnClick="() => Import([context])">Import</Button>
+                                        break;
+                                    case RowState.Importing or RowState.Queued:
+                                        <Button ExtraSmall Text Href="@GogRoutes.Imports">View</Button>
+                                        break;
+                                }
+                            </div>
+                        </TemplateColumn>
+                    </Columns>
+                </Table>
+
+                <div class="gog-table-foot">
+                    <span class="gog-caption">
+                        Showing @_shown.ToString("N0") of @_games.Count.ToString("N0")
+                        @if (ReadOn() is { } readOn)
+                        {
+                            <text> · Library read from GOG @GogFormat.Ago(readOn)</text>
+                        }
+                    </span>
+                    <span class="gog-caption">Games without a Windows installer can't be imported.</span>
+                </div>
+            </section>
+
+            @if (_selected.Count > 0)
+            {
+                var updates = _selected.Count(game => _imported.ContainsKey(game.ProductId));
+
+                <div class="gog-selectbar" role="region" aria-label="Import selected games">
+                    <div class="gog-selectbar-count">
+                        <Badge Count="_selected.Count" />
+                        <span>@(_selected.Count == 1 ? "game selected" : "games selected")</span>
+                        <span class="gog-selectbar-size">@DownloadSize()</span>
+                    </div>
+                    <span class="gog-selectbar-divider" aria-hidden="true"></span>
+                    <label class="gog-field-inline">
+                        Installer language
+                        <Select TValue="string" Items="_languageItems" @bind-Value="_language" Small Style="width: 150px" />
+                    </label>
+                    @if (_storageItems.Count > 0)
                     {
-                        <Tag Info Small Icon="IconType.CloudArrowDown">@GogFormat.StageLabel(job.Stage)</Tag>
+                        <label class="gog-field-inline">
+                            Store in
+                            <Select TValue="Guid" Items="_storageItems" @bind-Value="_storageLocationId" Small Style="width: 250px" />
+                        </label>
                     }
-                    else if (_imported.GetValueOrDefault(context.ProductId) is { } record)
+                    @if (updates > 0)
                     {
-                        <a href="@($"/Games/{record.GameId}")"><Tag Success Small>Imported @record.Version</Tag></a>
+                        <span class="gog-caption gog-secondary">
+                            @(updates == 1 ? "1 is already imported and will be updated in place" : $"{updates} are already imported and will be updated in place")
+                        </span>
                     }
-                    else if (!context.Windows)
-                    {
-                        <Tag Small>No Windows installer</Tag>
-                    }
-                </TemplateColumn>
-            </Columns>
-        </Table>
+                    <div class="gog-spacer"></div>
+                    <Button Small Text OnClick="ClearSelection">Clear</Button>
+                    <Button Small Primary Icon="IconType.DownloadSimple" OnClick="() => Import(_selected.ToList())">
+                        @(_selected.Count == 1 ? "Import 1 game" : $"Import {_selected.Count} games")
+                    </Button>
+                </div>
+            }
+        </div>
     }
 </PageContent>
 
 @code {
+    enum Filter { All, NotImported, Updates, Imported, Importing }
+
+    enum RowState { New, Update, Imported, Importing, Queued, NoWindows }
+
+    static readonly (Filter Filter, string Label)[] Filters =
+    [
+        (Filter.All, "All"),
+        (Filter.NotImported, "Not imported"),
+        (Filter.Updates, "Updates"),
+        (Filter.Imported, "Imported"),
+        (Filter.Importing, "Importing"),
+    ];
+
     IReadOnlyList<GogAccount> _accounts = [];
     IReadOnlyList<GogOwnedProduct> _games = [];
+    IReadOnlyList<GogOwnedProduct> _rows = [];
     IReadOnlyList<string> _problems = [];
     IList<GogOwnedProduct> _selected = new List<GogOwnedProduct>();
     IReadOnlyDictionary<string, GogImportRecord> _imported = new Dictionary<string, GogImportRecord>();
     IReadOnlyList<GogImportJobSnapshot> _jobs = [];
+    Dictionary<Filter, int> _counts = Enum.GetValues<Filter>().ToDictionary(filter => filter, _ => 0);
 
     List<SelectItem<Guid>> _accountItems = [];
     List<SelectItem<Guid>> _storageItems = [];
     readonly List<SelectItem<string>> _languageItems = GogFormat.Languages.Select(language => new SelectItem<string>(language.Code, language.Name)).ToList();
 
+    Filter _filter = Filter.All;
     Guid _accountId = Guid.Empty;
     string _language = "en";
     Guid _storageLocationId = Guid.Empty;
+    int _shown;
+    int _importedCount;
+    int _activeCount;
+    int _readableAccounts;
     bool _loading;
+    long _lastInstallerRender;
     CancellationTokenSource _cancellation = new();
+    CancellationTokenSource? _installerReading;
 
     protected override async Task OnInitializedAsync()
     {
         Jobs.Changed += OnStateChanged;
         Imported.Changed += OnStateChanged;
+        Accounts.Changed += OnAccountsChanged;
 
         var settings = Settings.Current;
 
         _language = settings.DefaultLanguage;
-        _accounts = Accounts.GetAll();
-        _accountItems = [new SelectItem<Guid>(Guid.Empty, "All accounts"), .. _accounts.Select(account => new SelectItem<Guid>(account.Id, account.Username))];
         _imported = Imported.GetAll();
         _jobs = Jobs.Jobs;
+        ReadAccounts();
 
         try
         {
@@ -139,6 +295,15 @@
             await LoadAsync(refresh: false);
     }
 
+    void ReadAccounts()
+    {
+        _accounts = Accounts.GetAll();
+        _accountItems = [new SelectItem<Guid>(Guid.Empty, "All accounts"), .. _accounts.Select(account => new SelectItem<Guid>(account.Id, account.Username))];
+
+        if (_accountId != Guid.Empty && _accounts.All(account => account.Id != _accountId))
+            _accountId = Guid.Empty;
+    }
+
     async Task AccountChangedAsync(Guid accountId)
     {
         _accountId = accountId;
@@ -154,6 +319,14 @@
         try
         {
             (_games, _problems) = await Library.GetOwnedGamesAsync(_accountId == Guid.Empty ? null : _accountId, refresh, _cancellation.Token);
+
+            // Account problems that the sign-in alerts already explain are not repeated
+            _problems = _problems.Where(problem => !_accounts.Any(account => account.NeedsReauthentication && problem.StartsWith(account.Username, StringComparison.Ordinal))).ToList();
+            _readableAccounts = _accounts.Count(account => !account.NeedsReauthentication && (_accountId == Guid.Empty || account.Id == _accountId));
+            _selected = _selected.Where(selected => _games.Any(game => game.ProductId == selected.ProductId)).ToList();
+
+            Rebuild();
+            ReadInstallers();
         }
         catch (OperationCanceledException)
         {
@@ -168,12 +341,120 @@
         }
     }
 
-    void ImportSelected()
+    /// <summary>
+    /// Asks GOG for the installers of the games shown, for their versions and sizes. Imported
+    /// games go first, since they are the ones that can have updates.
+    /// </summary>
+    void ReadInstallers()
+    {
+        _installerReading?.Cancel();
+        _installerReading = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
+
+        var token = _installerReading.Token;
+        var games = _games.OrderByDescending(game => _imported.ContainsKey(game.ProductId)).ToList();
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await InstallerLookup.ReadAsync(games, InstallersRead, token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            await InvokeAsync(() =>
+            {
+                Rebuild();
+                StateHasChanged();
+            });
+        }, token);
+    }
+
+    void InstallersRead()
+    {
+        // Several arrive at once; showing them twice a second is plenty
+        var now = Environment.TickCount64;
+
+        if (now - Interlocked.Read(ref _lastInstallerRender) < 500)
+            return;
+
+        Interlocked.Exchange(ref _lastInstallerRender, now);
+
+        InvokeAsync(() =>
+        {
+            Rebuild();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>Works out the counts and the rows the current filter shows.</summary>
+    void Rebuild()
+    {
+        var states = _games.Select(game => (Game: game, State: StateOf(game))).ToList();
+
+        foreach (var filter in Enum.GetValues<Filter>())
+            _counts[filter] = states.Count(row => Matches(filter, row.State));
+
+        _importedCount = _counts[Filter.Imported];
+        _activeCount = _jobs.Count(job => job.Stage.IsActive());
+
+        var rows = states.Where(row => Matches(_filter, row.State)).Select(row => row.Game).ToList();
+
+        // The table reloads whenever it is handed a new list, so it keeps the old one if nothing moved
+        if (!rows.SequenceEqual(_rows))
+            _rows = rows;
+
+        // Games that can no longer be imported drop out of the selection
+        if (_selected.Any(game => !CanImport(game)))
+            _selected = _selected.Where(CanImport).ToList();
+    }
+
+    static bool Matches(Filter filter, RowState state) => filter switch
+    {
+        Filter.NotImported => state is RowState.New or RowState.NoWindows,
+        Filter.Updates => state is RowState.Update,
+        Filter.Imported => state is RowState.Imported or RowState.Update,
+        Filter.Importing => state is RowState.Importing or RowState.Queued,
+        _ => true,
+    };
+
+    void FilterBy(Filter filter)
+    {
+        _filter = filter;
+
+        Rebuild();
+    }
+
+    RowState StateOf(GogOwnedProduct game)
+    {
+        if (ActiveJob(game.ProductId) is { } job)
+            return job.Stage == GogImportStage.Queued ? RowState.Queued : RowState.Importing;
+
+        if (!game.Windows)
+            return RowState.NoWindows;
+
+        if (_imported.GetValueOrDefault(game.ProductId) is not { } record)
+            return RowState.New;
+
+        return Installers.Find(game.ProductId, _language)?.Version is { Length: > 0 } offered
+               && record.Version is { Length: > 0 } imported
+               && !string.Equals(offered, imported, StringComparison.OrdinalIgnoreCase)
+            ? RowState.Update
+            : RowState.Imported;
+    }
+
+    void SelectionChanged(IList<GogOwnedProduct> selected) => _selected = selected;
+
+    void ClearSelection() => _selected = new List<GogOwnedProduct>();
+
+    void Import(IReadOnlyList<GogOwnedProduct> games)
     {
         var queued = 0;
         var skipped = new List<string>();
 
-        foreach (var game in _selected)
+        foreach (var game in games)
         {
             try
             {
@@ -192,11 +473,11 @@
             }
         }
 
-        _selected = new List<GogOwnedProduct>();
+        _selected = _selected.Where(game => !games.Contains(game)).ToList();
 
         if (queued > 0)
             Notifications.Success(
-                queued == 1 ? "Queued 1 game for import" : $"Queued {queued} games for import",
+                queued == 1 ? $"Queued {games[0].Title} for import" : $"Queued {queued} games for import",
                 action: new NotificationAction("View imports", GogRoutes.Imports));
 
         if (skipped.Count > 0)
@@ -208,10 +489,35 @@
     GogImportJobSnapshot? ActiveJob(string productId)
         => _jobs.FirstOrDefault(job => job.ProductId == productId && job.Stage.IsActive());
 
-    string AccountName(Guid accountId) => _accounts.FirstOrDefault(account => account.Id == accountId)?.Username ?? "";
+    string Meta(GogOwnedProduct game)
+    {
+        var platforms = string.Join(", ", new[] { game.Windows ? "Windows" : null, game.Mac ? "macOS" : null, game.Linux ? "Linux" : null }.OfType<string>());
 
-    static string Platforms(GogOwnedProduct game)
-        => string.Join(", ", new[] { game.Windows ? "Windows" : null, game.Mac ? "macOS" : null, game.Linux ? "Linux" : null }.OfType<string>());
+        return _accounts.Count > 1 && _accounts.FirstOrDefault(account => account.Id == game.AccountId) is { } owner
+            ? $"{platforms} · {owner.Username}"
+            : platforms;
+    }
+
+    string DownloadSize()
+    {
+        var sizes = _selected.Select(game => Installers.Find(game.ProductId, _language)?.Size ?? 0).ToList();
+        var known = sizes.Where(size => size > 0).ToList();
+
+        if (known.Count == 0)
+            return "";
+
+        return known.Count == sizes.Count
+            ? $"{GogFormat.Bytes(known.Sum())} to download"
+            : $"{GogFormat.Bytes(known.Sum())}+ to download";
+    }
+
+    DateTimeOffset? ReadOn()
+        => _accounts
+            .Where(account => _accountId == Guid.Empty || account.Id == _accountId)
+            .Select(account => LibraryCache.ReadOn(account.Id))
+            .OfType<DateTimeOffset>()
+            .DefaultIfEmpty()
+            .Min() is { } readOn && readOn != default ? readOn : null;
 
     void OnStateChanged()
         => InvokeAsync(() =>
@@ -219,15 +525,37 @@
             _jobs = Jobs.Jobs;
             _imported = Imported.GetAll();
 
+            Rebuild();
             StateHasChanged();
         });
+
+    void OnAccountsChanged()
+        => InvokeAsync(async () =>
+        {
+            // Tokens are refreshed as games are read, which changes the store but not what it lists
+            var before = AccountsSignature();
+
+            ReadAccounts();
+
+            if (AccountsSignature() == before)
+                return;
+
+            if (_accounts.Count > 0)
+                await LoadAsync(refresh: false);
+
+            StateHasChanged();
+        });
+
+    string AccountsSignature() => string.Join(",", _accounts.Select(account => $"{account.Id}:{account.NeedsReauthentication}"));
 
     public void Dispose()
     {
         Jobs.Changed -= OnStateChanged;
         Imported.Changed -= OnStateChanged;
+        Accounts.Changed -= OnAccountsChanged;
 
         _cancellation.Cancel();
         _cancellation.Dispose();
+        _installerReading?.Dispose();
     }
 }
