@@ -15,4 +15,5 @@ namespace LANCommander.Plugins.GOG;
 [JsonSerializable(typeof(GogFilteredProductsPage))]
 [JsonSerializable(typeof(GogProductDetails))]
 [JsonSerializable(typeof(GogDownlink))]
+[JsonSerializable(typeof(GogOwnedIds))]
 internal sealed partial class GogJsonContext : JsonSerializerContext;

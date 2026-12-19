@@ -236,7 +236,8 @@ public static class InstallScriptComposer
 
             foreach (var entry in group.Where(entry => entry.ValueType != RegistryValueType.None))
             {
-                var name = PowerShellText.Argument(entry.ValueName, unresolved);
+                // Set-ItemProperty names a key's default value "(default)" and refuses an empty name.
+                var name = entry.ValueName.Length == 0 ? "'(default)'" : PowerShellText.Argument(entry.ValueName, unresolved);
                 var value = ValueExpression(entry, unresolved);
 
                 output.AppendLine(

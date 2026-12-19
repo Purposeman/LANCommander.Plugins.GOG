@@ -105,6 +105,15 @@
                 </div>
                 <div class="gog-settings-row">
                     <div>
+                        <span class="gog-settings-label">Import DLC</span>
+                        <div class="gog-settings-help">Import the DLC the account owns along with each game, each as an expansion that installs into the game's folder. DLC imported before are updated in place, and skipped when their installer has not changed.</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Switch @bind-Value="_model.ImportDlc" aria-label="Import DLC" />
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
                         <label class="gog-settings-label" for="gog-platform">Platform</label>
                         <div class="gog-settings-help">The platform imported games are for. The server matches it by name and adds it when missing; LANCommander's metadata calls Windows "@GogPluginSettings.DefaultPlatform".</div>
                     </div>
@@ -173,6 +182,7 @@
         _model.Redistributables = current.Redistributables;
         _model.RuntimePackId = current.RuntimePackId ?? Guid.Empty;
         _model.Platform = current.Platform;
+        _model.ImportDlc = current.ImportDlc;
         _model.ReportLocation = current.ReportLocation;
 
         try
@@ -224,6 +234,7 @@
                 Redistributables = _model.Redistributables.ToList(),
                 RuntimePackId = _model.RuntimePackId == Guid.Empty ? null : _model.RuntimePackId,
                 Platform = _model.Platform ?? GogPluginSettings.DefaultPlatform,
+                ImportDlc = _model.ImportDlc,
                 ReportLocation = _model.ReportLocation,
             });
 
@@ -252,6 +263,7 @@
         public IEnumerable<Guid> Redistributables { get; set; } = [];
         public Guid RuntimePackId { get; set; }
         public string? Platform { get; set; } = GogPluginSettings.DefaultPlatform;
+        public bool ImportDlc { get; set; } = true;
         public GogReportLocation ReportLocation { get; set; } = GogReportLocation.File;
     }
 }

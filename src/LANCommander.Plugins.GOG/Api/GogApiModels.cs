@@ -54,6 +54,13 @@ public sealed record GogProductDetails
     [JsonPropertyName("id")] public long Id { get; init; }
     [JsonPropertyName("title")] public string? Title { get; init; }
     [JsonPropertyName("downloads")] public GogProductDownloads? Downloads { get; init; }
+    [JsonPropertyName("expanded_dlcs")] public List<GogProductDetails>? ExpandedDlcs { get; init; }
+}
+
+/// <summary>The ids of every product an account owns, games and DLC alike.</summary>
+public sealed record GogOwnedIds
+{
+    [JsonPropertyName("owned")] public List<long> Owned { get; init; } = [];
 }
 
 public sealed record GogProductDownloads

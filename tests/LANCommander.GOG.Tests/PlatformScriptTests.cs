@@ -142,6 +142,9 @@ public class PlatformScriptTests : IDisposable
         Assert.Contains("Copy-GogExternalFiles -From (Join-Path $InstallDirectory '.gog-extra/sys')", script.Contents);
         Assert.Contains("SysWOW64", script.Contents);
 
+        // The default value is "(default)" to Set-ItemProperty, which refuses an empty name
+        Assert.Contains("Set-ItemProperty -Path $key -Name '(default)' -Type String -Value 'default'", script.Contents);
+
         // The view logic itself, without a registry to write to
         var keys = Function(script.Contents, "Get-GogRegistryKeys")
             .Replace("if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force }", "");

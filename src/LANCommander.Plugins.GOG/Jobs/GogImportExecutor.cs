@@ -154,9 +154,16 @@ public sealed class GogImportExecutor(
             if (job.UploadId is { } imported && !options.KeepWorkFiles)
                 uploads.Discard(imported);
 
+            // DLC as expansions of the game, once it is on the server
+            var warnings = result.Warnings.ToList();
+
+            if (options.ImportDlc && job.UploadId is null && !string.IsNullOrEmpty(productId))
+                warnings.AddRange(await ImportDlcAsync(
+                    job, gameId, result.Game.Title, work, downloadWork, packageWork, runtimePackLinked, reporter, cancellationToken));
+
             succeeded = true;
 
-            return new GogImportOutcome(gameId, result.Game.Version, result.Warnings);
+            return new GogImportOutcome(gameId, result.Game.Version, warnings);
         }
         catch (GogInstallerException exception)
         {
@@ -172,6 +179,135 @@ public sealed class GogImportExecutor(
         {
             CleanUp([work, downloadWork, packageWork], downloads, keepDownloads: !succeeded && !cancellationToken.IsCancellationRequested, options.KeepWorkFiles);
         }
+    }
+
+    /// <summary>
+    /// Imports the DLC the account owns for the game, each as an expansion that installs into the
+    /// game's folder. One that fails is reported and the rest carry on; the game is in already.
+    /// </summary>
+    /// <returns>Warnings for the import list.</returns>
+    private async Task<List<string>> ImportDlcAsync(
+        GogImportJobSnapshot job,
+        Guid gameId,
+        string gameTitle,
+        string work,
+        string downloadWork,
+        string packageWork,
+        bool runtimePackLinked,
+        IGogImportReporter reporter,
+        CancellationToken cancellationToken)
+    {
+        var warnings = new List<string>();
+        var options = settings.Current;
+
+        GogProductDetails details;
+        IReadOnlySet<string> owned;
+
+        try
+        {
+            details = await api.GetProductDownloadsAsync(job.AccountId, job.ProductId, includeDlcs: true, cancellationToken);
+
+            if (details.ExpandedDlcs is not { Count: > 0 })
+                return warnings;
+
+            owned = await api.GetOwnedProductIdsAsync(job.AccountId, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Could not look up the DLC of {Title}", gameTitle);
+            warnings.Add($"The game's DLC could not be looked up, so none was imported: {exception.Message}");
+            return warnings;
+        }
+
+        foreach (var dlc in details.ExpandedDlcs)
+        {
+            var dlcId = dlc.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var title = string.IsNullOrWhiteSpace(dlc.Title) ? $"DLC {dlcId}" : dlc.Title.Trim();
+
+            if (!owned.Contains(dlcId))
+                continue;
+
+            // Many DLC are goodies only, with nothing to install.
+            if (SelectInstaller(dlc.Downloads?.Installers ?? [], job.Language) is not { } installer)
+                continue;
+
+            var previous = imports.Get(dlcId);
+            var version = GogVersion.Clean(installer.Version);
+
+            if (previous is { GameId: var known } && known != Guid.Empty && version is not null && previous.Version == version)
+            {
+                logger.LogInformation("DLC {Title} {Version} is imported already", title, version);
+                continue;
+            }
+
+            var downloads = Path.Combine(downloadWork, "dlc", dlcId);
+            var tree = Path.Combine(work, "dlc", dlcId);
+            var package = Path.Combine(packageWork, $"dlc-{dlcId}.lcx");
+
+            try
+            {
+                reporter.Stage(GogImportStage.Downloading, $"Downloading DLC: {title}");
+
+                var installerPath = await DownloadAsync(job, installer, downloads, options.VerifyChecksums, reporter, cancellationToken);
+
+                reporter.Stage(GogImportStage.Packaging, $"Packaging DLC: {title}");
+                DeleteDirectory(tree);
+
+                var result = await GogPackageBuilder.BuildAsync(
+                    installerPath,
+                    tree,
+                    package,
+                    new GogPackageOptions
+                    {
+                        VerifyChecksums = options.VerifyChecksums,
+                        GameId = previous?.GameId,
+                        FallbackTitle = title,
+                        FallbackProductId = dlcId,
+                        Author = Author,
+                        Language = job.Language,
+                        Platform = options.Platform,
+                        RuntimePackLinked = runtimePackLinked,
+                        Type = GameType.Expansion,
+                        BaseGameId = gameId,
+                        // It installs into the game's folder, beside the game's own report.
+                        ReportFileName = options.ReportLocation == GogReportLocation.Notes ? null : $"GOG-import (DLC {dlcId}).txt",
+                        ReportInNotes = options.ReportLocation != GogReportLocation.File,
+                        Notes = options.ReportLocation == GogReportLocation.File ? await ExistingNotesAsync(previous?.GameId, cancellationToken) : null,
+                    },
+                    logger,
+                    progress: null,
+                    cancellationToken);
+
+                if (!options.KeepWorkFiles)
+                {
+                    DeleteDirectory(tree);
+                    DeleteDirectory(downloads);
+                }
+
+                reporter.Stage(GogImportStage.Importing, $"Importing DLC: {title}");
+
+                var dlcGameId = (await importer.ImportFileAsync(package, job.StorageLocationId, ManifestType.Game, cancellationToken)).RecordId;
+
+                imports.Record(new GogImportRecord
+                {
+                    ProductId = dlcId,
+                    GameId = dlcGameId,
+                    Title = result.Game.Title,
+                    Version = result.Game.Version,
+                    ImportedOn = DateTimeOffset.UtcNow,
+                });
+
+                warnings.AddRange(result.Warnings.Select(warning => $"{title}: {warning}"));
+                logger.LogInformation("Imported DLC {Title} as an expansion of {Game}", title, gameTitle);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger.LogWarning(exception, "DLC {Title} of {Game} was not imported", title, gameTitle);
+                warnings.Add($"DLC {title} was not imported: {exception.Message}");
+            }
+        }
+
+        return warnings;
     }
 
     /// <summary>

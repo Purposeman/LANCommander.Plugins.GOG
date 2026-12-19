@@ -19,6 +19,7 @@ public sealed class GogApiClient(HttpClient http, GogSessionManager sessions)
     private const string UserDataUrl = "https://embed.gog.com/userData.json";
     private const string FilteredProductsUrl = "https://embed.gog.com/account/getFilteredProducts";
     private const string ProductUrl = "https://api.gog.com/products/";
+    private const string OwnedIdsUrl = "https://embed.gog.com/user/data/games";
 
     /// <summary>Reads who an access token belongs to. Used while linking, before the account is stored.</summary>
     public async Task<GogUserData> GetUserDataAsync(string accessToken, CancellationToken cancellationToken = default)
@@ -65,18 +66,35 @@ public sealed class GogApiClient(HttpClient http, GogSessionManager sessions)
     }
 
     /// <summary>Reads the installers a product offers.</summary>
+    public Task<GogProductDetails> GetProductDownloadsAsync(
+        Guid accountId,
+        string productId,
+        CancellationToken cancellationToken = default)
+        => GetProductDownloadsAsync(accountId, productId, includeDlcs: false, cancellationToken);
+
+    /// <summary>Reads the installers a product offers, and when asked those of its DLC.</summary>
     public async Task<GogProductDetails> GetProductDownloadsAsync(
         Guid accountId,
         string productId,
+        bool includeDlcs,
         CancellationToken cancellationToken = default)
     {
         var token = await sessions.GetAccessTokenAsync(accountId, cancellationToken);
 
         return await GetAsync(
-            $"{ProductUrl}{Uri.EscapeDataString(productId)}?expand=downloads",
+            $"{ProductUrl}{Uri.EscapeDataString(productId)}?expand=downloads{(includeDlcs ? ",expanded_dlcs" : "")}",
             token,
             GogJsonContext.Default.GogProductDetails,
             cancellationToken);
+    }
+
+    /// <summary>Reads the ids of every product an account owns, DLC included.</summary>
+    public async Task<IReadOnlySet<string>> GetOwnedProductIdsAsync(Guid accountId, CancellationToken cancellationToken = default)
+    {
+        var token = await sessions.GetAccessTokenAsync(accountId, cancellationToken);
+        var result = await GetAsync(OwnedIdsUrl, token, GogJsonContext.Default.GogOwnedIds, cancellationToken);
+
+        return result.Owned.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToHashSet();
     }
 
     /// <summary>Exchanges an installer file's downlink for the address it can be fetched from.</summary>

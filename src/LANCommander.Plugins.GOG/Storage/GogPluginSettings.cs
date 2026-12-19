@@ -39,6 +39,11 @@ public sealed record GogPluginSettings
     /// </summary>
     public Guid? RuntimePackId { get; init; }
 
+    /// <summary>
+    /// Import the DLC an account owns for a game along with it, each as an expansion of the game.
+    /// </summary>
+    public bool ImportDlc { get; init; } = true;
+
     /// <summary>The platform imported games are for, matched by name on the server.</summary>
     public string Platform { get; init; } = DefaultPlatform;
 

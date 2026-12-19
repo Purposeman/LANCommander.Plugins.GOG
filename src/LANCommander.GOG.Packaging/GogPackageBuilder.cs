@@ -72,6 +72,14 @@ public sealed record GogPackageOptions
     /// </summary>
     public string? Notes { get; init; }
 
+    /// <summary>
+    /// What the package is: a game, or an addon such as an expansion for <see cref="BaseGameId"/>.
+    /// </summary>
+    public LANCommander.SDK.Enums.GameType Type { get; init; } = LANCommander.SDK.Enums.GameType.MainGame;
+
+    /// <summary>The game an addon belongs to; its files install into that game's folder.</summary>
+    public Guid? BaseGameId { get; init; }
+
     /// <summary>Title to fall back on when the installer names none.</summary>
     public string? FallbackTitle { get; init; }
 
@@ -288,6 +296,24 @@ public static class GogPackageBuilder
 
         foreach (var redistributable in options.Redistributables)
             game.Redistributables.Add(new Sdk.Redistributable { Id = redistributable.Id, Name = redistributable.Name });
+
+        ApplyAddon(game, options);
+    }
+
+    /// <summary>
+    /// Makes the game an addon of <see cref="GogPackageOptions.BaseGameId"/> when it is one: its
+    /// files go into the base game's folder, and it is started through the base game, so it has
+    /// no actions of its own.
+    /// </summary>
+    internal static void ApplyAddon(Sdk.Game game, GogPackageOptions options)
+    {
+        if (options.Type == LANCommander.SDK.Enums.GameType.MainGame || options.BaseGameId is not { } baseGameId || baseGameId == Guid.Empty)
+            return;
+
+        game.Type = options.Type;
+        game.BaseGameId = baseGameId;
+        game.InstallTo = LANCommander.SDK.Enums.GameInstallLocation.BaseGameDirectory;
+        game.Actions.Clear();
     }
 
     /// <summary>

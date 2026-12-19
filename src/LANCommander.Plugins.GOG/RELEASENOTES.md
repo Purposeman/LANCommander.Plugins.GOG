@@ -1,12 +1,29 @@
 ### Kaktus fork 2.2.0.1
 
-Built on GOG plugin 2.2.0 for LANCommander 2.2.1.
+Built on GOG plugin 2.2.0 for LANCommander 2.2.1, with the fork's separate download, work and package directories. The Linux scripts need the LANCommander client fork with `Invoke-InPrefix`.
 
 #### Installers With Several Languages
-A GOG installer that carries several languages stores each language's files at the same path, and every one of them was extracted, so the game ended up in whichever language came last – often Russian. Now only the files for one language are kept, along with those every language shares:
+A GOG installer that carries several languages stores each language's files at the same path, and every one of them was extracted, so the game ended up in whichever language came last – often Russian. Now only one language's files are kept, along with those every language shares:
 - The installer language chosen when importing (the default in the settings for uploaded installers) is installed; when the installer does not carry it, English is.
-- The import notes which language was installed and how many the installer offers, and warns when it is not the one asked for.
+- The import report says which language was installed and how many the installer offers, and the import list warns when it is not the one asked for.
 - Language conditions are read the way Inno Setup reads them (`en de`, `not ru`, `(en or de) and not fr`), for ordinary and content-addressed installers alike.
+
+#### Scripts for Windows and Linux
+- **Install (Windows)** makes the registry, INI and file changes as before, and copies out the files the installer places outside the game's folder. It asks for administrator rights only when something machine-wide is written.
+- **Install (Linux)** makes the INI and file changes inside the game's folder.
+- **Before Start (Linux)** writes the installer's registry into the game's Wine prefix, with the game's folder as Wine sees it, and copies the files from outside the game's folder into the prefix – each once, through `Invoke-InPrefix -Once`.
+- Registry keys that already exist are no longer recreated. `New-Item -Force` empties a key that exists, which on a shared key such as `Drivers32` (where codecs register) would have taken every other program's values with it.
+- GOG's installers are 32-bit, so what they write under `HKLM\SOFTWARE` belongs in `WOW6432Node` on 64-bit Windows. Such keys are now written to both registry views, on Windows and in the prefix, unless the installer names a view.
+- Files installed outside the game's folder – the system folder, ProgramData, AppData, Documents, Saved Games, Common Files, Fonts – were left out. They are now carried in `.gog-extra` and copied where they belong on install; files already there are kept. Under `{sys}`, 32-bit libraries go to SysWOW64 on 64-bit Windows and 64-bit ones to System32, as their PE header says.
+- Play actions are written as `{InstallDir}/…` with `/`, which the launcher resolves on both platforms.
+
+#### Runtime Pack, Platform, Report
+- **Runtime Pack**: the redistributable that installs DirectX, Visual C++ and the like on Windows. It is linked to every imported game, and GOG's `__redist` folder is left out of the package.
+- **Platform**: the platform games are added to, by default "PC (Microsoft Windows)" as LANCommander's metadata calls it (it was "Windows").
+- **Import report**: what the import did is written to `GOG-import.txt` at the root of the game's folder instead of the game's notes, or to the notes, or both. The notes are left to you: an update keeps the ones the game has.
+
+#### DLC
+The DLC an account owns for a game are imported with it, each as an expansion that installs into the game's folder. They are updated in place later, and skipped when their installer has not changed. A setting turns this off.
 
 ---
 
