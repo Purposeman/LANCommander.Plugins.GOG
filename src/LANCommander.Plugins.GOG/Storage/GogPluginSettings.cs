@@ -32,4 +32,32 @@ public sealed record GogPluginSettings
 
     /// <summary>Ids of the server's redistributables every imported game is linked to.</summary>
     public IReadOnlyList<Guid> Redistributables { get; init; } = [];
+
+    /// <summary>
+    /// The redistributable that installs DirectX, Visual C++ and the like on Windows. It is linked
+    /// to every imported game, and GOG's own runtime installers under <c>__redist</c> are left out.
+    /// </summary>
+    public Guid? RuntimePackId { get; init; }
+
+    /// <summary>The platform imported games are for, matched by name on the server.</summary>
+    public string Platform { get; init; } = DefaultPlatform;
+
+    /// <summary>What LANCommander's metadata calls Windows.</summary>
+    public const string DefaultPlatform = "PC (Microsoft Windows)";
+
+    /// <summary>Where the import report goes: a file in the game's folder (default), the game's notes, or both.</summary>
+    public GogReportLocation ReportLocation { get; init; } = GogReportLocation.File;
+}
+
+/// <summary>Where an import's report goes.</summary>
+public enum GogReportLocation
+{
+    /// <summary>A text file at the root of the game's folder; the game's notes are left as they are.</summary>
+    File,
+
+    /// <summary>The game's notes.</summary>
+    Notes,
+
+    /// <summary>Both.</summary>
+    Both,
 }

@@ -36,6 +36,7 @@ public sealed class GogImportExecutor(
     GogUploadStore uploads,
     IPackageImporter importer,
     IRedistributableProvider redistributables,
+    IGameProvider games,
     ILogger<GogImportExecutor> logger) : IGogImportExecutor
 {
     public const string Author = "LANCommander.Plugins.GOG";
@@ -78,7 +79,12 @@ public sealed class GogImportExecutor(
             DeleteDirectory(tree);
 
             var previous = string.IsNullOrEmpty(productId) ? null : imports.Get(productId);
-            var links = await RedistributablesAsync(options.Redistributables, reporter, cancellationToken);
+            var runtimePack = options.RuntimePackId is { } packId && packId != Guid.Empty ? packId : (Guid?)null;
+            var links = await RedistributablesAsync(
+                runtimePack is { } pack ? [pack, .. options.Redistributables.Where(id => id != pack)] : options.Redistributables,
+                reporter,
+                cancellationToken);
+            var runtimePackLinked = runtimePack is { } linked && links.Any(link => link.Id == linked);
             var stage = GogPackageStage.Extracting;
 
             var result = await GogPackageBuilder.BuildAsync(
@@ -94,6 +100,11 @@ public sealed class GogImportExecutor(
                     Author = Author,
                     Redistributables = links,
                     Language = job.Language,
+                    Platform = options.Platform,
+                    RuntimePackLinked = runtimePackLinked,
+                    ReportFileName = options.ReportLocation == GogReportLocation.Notes ? null : GogPackageOptions.DefaultReportFileName,
+                    ReportInNotes = options.ReportLocation != GogReportLocation.File,
+                    Notes = options.ReportLocation == GogReportLocation.File ? await ExistingNotesAsync(previous?.GameId, cancellationToken) : null,
                 },
                 logger,
                 new SynchronousProgress<GogPackageProgress>(update =>
@@ -259,6 +270,26 @@ public sealed class GogImportExecutor(
         return paths.FirstOrDefault(path => path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                ?? throw new GogImportException(
                    $"{installer.Name ?? job.Title} downloaded no installer executable. GOG may be offering this game in a form the plugin cannot read.");
+    }
+
+    /// <summary>
+    /// The notes of the game an update replaces. Importing writes every field of the game, so
+    /// without them an update would empty the notes now that the report goes to a file.
+    /// </summary>
+    private async Task<string?> ExistingNotesAsync(Guid? gameId, CancellationToken cancellationToken)
+    {
+        if (gameId is not { } id || id == Guid.Empty)
+            return null;
+
+        try
+        {
+            return (await games.GetAsync(id, cancellationToken))?.Notes;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Could not read the notes of game {GameId}; the update leaves them empty", id);
+            return null;
+        }
     }
 
     /// <summary>

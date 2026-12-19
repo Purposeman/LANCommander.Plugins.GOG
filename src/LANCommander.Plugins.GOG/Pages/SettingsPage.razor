@@ -84,11 +84,44 @@
             <Card Panel Title="Packages">
                 <div class="gog-settings-row">
                     <div>
+                        <span class="gog-settings-label">Runtime Pack</span>
+                        <div class="gog-settings-help">
+                            The redistributable that installs DirectX, Visual C++ and the like on Windows. It is linked to every imported game, and
+                            the runtime installers GOG ships in a game's <span class="gog-mono-inline">__redist</span> folder are left out of its package.
+                        </div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Select TValue="Guid" Items="_runtimePackItems" @bind-Value="_model.RuntimePackId" aria-label="Runtime Pack" />
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
                         <span class="gog-settings-label">Redistributables</span>
                         <div class="gog-settings-help">Linked to every game an import adds or updates, so they are installed alongside it.</div>
                     </div>
                     <div class="gog-settings-control">
                         <Select TValue="Guid" Items="_redistributableItems" Multiple Searchable @bind-Values="_model.Redistributables" Placeholder="None" aria-label="Redistributables" />
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <label class="gog-settings-label" for="gog-platform">Platform</label>
+                        <div class="gog-settings-help">The platform imported games are for. The server matches it by name and adds it when missing; LANCommander's metadata calls Windows "@GogPluginSettings.DefaultPlatform".</div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <TextInput id="gog-platform" @bind-Value="_model.Platform" Placeholder="@GogPluginSettings.DefaultPlatform" />
+                    </div>
+                </div>
+                <div class="gog-settings-row">
+                    <div>
+                        <span class="gog-settings-label">Import report</span>
+                        <div class="gog-settings-help">
+                            What the import did: language, files, scripts and what was left out. As a file it lands at the root of the game's folder as
+                            <span class="gog-mono-inline">@LANCommander.GOG.Packaging.GogPackageOptions.DefaultReportFileName</span>, and an update keeps the game's notes as they are.
+                        </div>
+                    </div>
+                    <div class="gog-settings-control">
+                        <Select TValue="GogReportLocation" Items="ReportItems" @bind-Value="_model.ReportLocation" aria-label="Import report" />
                     </div>
                 </div>
                 <div class="gog-settings-row">
@@ -111,7 +144,15 @@
 </PageContent>
 
 @code {
+    static readonly List<SelectItem<GogReportLocation>> ReportItems =
+    [
+        new(GogReportLocation.File, "File in the game's folder"),
+        new(GogReportLocation.Notes, "The game's notes"),
+        new(GogReportLocation.Both, "Both"),
+    ];
+
     readonly SettingsModel _model = new();
+    List<SelectItem<Guid>> _runtimePackItems = [new(Guid.Empty, "None")];
     readonly List<SelectItem<string>> _languageItems = GogFormat.Languages.Select(language => new SelectItem<string>(language.Code, language.Name)).ToList();
     List<SelectItem<Guid>> _storageItems = [new(Guid.Empty, "The server's default")];
     List<SelectItem<Guid>> _redistributableItems = [];
@@ -130,6 +171,9 @@
         _model.VerifyChecksums = current.VerifyChecksums;
         _model.KeepWorkFiles = current.KeepWorkFiles;
         _model.Redistributables = current.Redistributables;
+        _model.RuntimePackId = current.RuntimePackId ?? Guid.Empty;
+        _model.Platform = current.Platform;
+        _model.ReportLocation = current.ReportLocation;
 
         try
         {
@@ -147,6 +191,11 @@
             var redistributables = await Redistributables.GetAsync();
 
             _redistributableItems = redistributables.Select(redistributable => new SelectItem<Guid>(redistributable.Id, redistributable.Name)).ToList();
+            _runtimePackItems = [.. _runtimePackItems, .. _redistributableItems];
+
+            if (redistributables.All(redistributable => redistributable.Id != _model.RuntimePackId))
+                _model.RuntimePackId = Guid.Empty;
+
             // Drop any chosen before that the server no longer has, so they are not saved back
             _model.Redistributables = _model.Redistributables.Where(id => redistributables.Any(redistributable => redistributable.Id == id)).ToList();
         }
@@ -173,6 +222,9 @@
                 VerifyChecksums = _model.VerifyChecksums,
                 KeepWorkFiles = _model.KeepWorkFiles,
                 Redistributables = _model.Redistributables.ToList(),
+                RuntimePackId = _model.RuntimePackId == Guid.Empty ? null : _model.RuntimePackId,
+                Platform = _model.Platform ?? GogPluginSettings.DefaultPlatform,
+                ReportLocation = _model.ReportLocation,
             });
 
             Notifications.Success("GOG settings saved");
@@ -198,5 +250,8 @@
         public bool VerifyChecksums { get; set; } = true;
         public bool KeepWorkFiles { get; set; }
         public IEnumerable<Guid> Redistributables { get; set; } = [];
+        public Guid RuntimePackId { get; set; }
+        public string? Platform { get; set; } = GogPluginSettings.DefaultPlatform;
+        public GogReportLocation ReportLocation { get; set; } = GogReportLocation.File;
     }
 }

@@ -96,6 +96,7 @@ public class PluginLoadingTests : IDisposable
 
         services.AddScoped<IPackageImporter, NoImporter>();
         services.AddScoped<IRedistributableProvider>(_ => new FixedRedistributables([]));
+        services.AddScoped<IGameProvider>(_ => FakeGames.Create().Provider);
         services.AddHostedService<GogImportWorker>();
 
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });

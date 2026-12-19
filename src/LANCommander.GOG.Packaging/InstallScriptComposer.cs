@@ -17,7 +17,14 @@ public sealed record ComposedScript(
     ScriptType Type,
     string Contents,
     bool RequiresAdmin,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings)
+{
+    /// <summary>The platforms the script runs on.</summary>
+    public RuntimePlatform Platforms { get; init; } = RuntimePlatform.Windows;
+
+    /// <summary>The script's name in LANCommander; the type when not set.</summary>
+    public string? Name { get; init; }
+}
 
 /// <summary>
 /// Composes the install script: the registry and INI writes the installer declares, and the
@@ -62,6 +69,42 @@ public static class InstallScriptComposer
         InstallerManifest manifest,
         ScriptEffects effects,
         string installerFileName)
+        => Compose(manifest, effects, installerFileName, ExternalFilesResult.None);
+
+    /// <summary>
+    /// Composes every install-time script: the Windows install script, and on Linux an install
+    /// script for the changes inside the game's folder and a Before Start script for the registry
+    /// and the files that belong in the game's Wine prefix.
+    /// </summary>
+    public static IReadOnlyList<ComposedScript> ComposeAll(
+        InstallerManifest manifest,
+        ScriptEffects effects,
+        string installerFileName,
+        ExternalFilesResult external)
+    {
+        var scripts = new List<ComposedScript>();
+
+        if (Compose(manifest, effects, installerFileName, external) is { } windows)
+            scripts.Add(windows with { Name = "Install (Windows)" });
+
+        if (LinuxScriptComposer.ComposeInstall(manifest, effects, installerFileName) is { } install)
+            scripts.Add(install);
+
+        if (LinuxScriptComposer.ComposeBeforeStart(manifest, effects, installerFileName, external) is { } start)
+            scripts.Add(start);
+
+        return scripts;
+    }
+
+    /// <summary>
+    /// Composes the Windows install script, including copying out the files carried from
+    /// outside the game's folder.
+    /// </summary>
+    public static ComposedScript? Compose(
+        InstallerManifest manifest,
+        ScriptEffects effects,
+        string installerFileName,
+        ExternalFilesResult external)
     {
         var warnings = new List<string>();
         var unresolved = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -82,7 +125,7 @@ public static class InstallScriptComposer
             .Where(effect => effect is not ScriptRegistryWrite and not ScriptIniWrite)
             .ToList();
 
-        if (registry.Count == 0 && ini.Count == 0 && files.Count == 0)
+        if (registry.Count == 0 && ini.Count == 0 && files.Count == 0 && external.Folders.Count == 0)
             return null;
 
         var output = new StringBuilder();
@@ -98,6 +141,9 @@ public static class InstallScriptComposer
         if (files.Count > 0)
             EmitFiles(output, files, unresolved);
 
+        if (external.Folders.Count > 0)
+            EmitExternalFiles(output, external);
+
         if (effects.Skipped.Count > 0)
             EmitSkipped(output, effects.Skipped);
 
@@ -112,7 +158,8 @@ public static class InstallScriptComposer
                 "script; they are listed at its end.");
 
         var requiresAdmin =
-            registry.Any(entry => entry.Root is RegistryRoot.LocalMachine or RegistryRoot.ClassesRoot)
+            registry.Any(entry => entry.Root is RegistryRoot.LocalMachine or RegistryRoot.ClassesRoot or RegistryRoot.Users)
+            || external.Folders.Any(folder => folder.MachineWide)
             || ini.Any(entry => MachineWide(entry.Filename))
             || files.Any(effect => effect switch
             {
@@ -126,7 +173,7 @@ public static class InstallScriptComposer
     }
 
     /// <summary>True when a path is somewhere only an administrator can write.</summary>
-    private static bool MachineWide(string path) =>
+    internal static bool MachineWide(string path) =>
         new[] { "{win}", "{sys}", "{sd}", "{commonappdata}", "{commondocs}" }
             .Any(root => path.StartsWith(root, StringComparison.OrdinalIgnoreCase));
 
@@ -143,7 +190,12 @@ public static class InstallScriptComposer
             .AppendLine("    and file changes the installer's own script makes as installation proceeds.")
             .AppendLine()
             .AppendLine("    Conditions the installer attached to these changes are not evaluated: doing so")
-            .AppendLine("    would mean running the installer. Everything it declares is applied.")
+            .AppendLine("    would mean running the installer. Everything it declares is applied, except")
+            .AppendLine("    what belongs to an installer language other than the one installed.")
+            .AppendLine()
+            .AppendLine("    GOG's installers are 32-bit, so what they write under HKLM\\SOFTWARE lands in")
+            .AppendLine("    WOW6432Node on 64-bit Windows. Such keys are written to both views, so that the")
+            .AppendLine("    game finds them whichever it reads.")
             .AppendLine("#>")
             .AppendLine();
     }
@@ -156,11 +208,31 @@ public static class InstallScriptComposer
         output.AppendLine("#region Registry")
             .AppendLine();
 
-        foreach (var group in entries.GroupBy(entry => entry.FullKeyPath, StringComparer.OrdinalIgnoreCase))
-        {
-            var key = PowerShellText.Argument(PowerShellText.RegistryPath(group.Key), unresolved);
+        // New-Item -Force on a key that exists empties it, which on a shared key such as
+        // Drivers32 would take every other program's values with it.
+        output.AppendLine("function Get-GogRegistryKeys {")
+            .AppendLine("    param([string] $Path, [string] $View)")
+            .AppendLine()
+            .AppendLine("    $is64 = [Environment]::Is64BitOperatingSystem")
+            .AppendLine("    $software = '^HKLM:\\\\SOFTWARE\\\\(?!WOW6432Node\\\\)'")
+            .AppendLine("    $keys = @()")
+            .AppendLine()
+            .AppendLine("    if ($View -ne '32' -or -not $is64 -or $Path -notmatch $software) { $keys += $Path }")
+            .AppendLine("    if ($View -ne '64' -and $is64 -and $Path -match $software) { $keys += ($Path -replace '^HKLM:\\\\SOFTWARE\\\\', 'HKLM:\\SOFTWARE\\WOW6432Node\\') }")
+            .AppendLine()
+            .AppendLine("    foreach ($key in $keys) {")
+            .AppendLine("        if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force }")
+            .AppendLine("        $key")
+            .AppendLine("    }")
+            .AppendLine("}")
+            .AppendLine();
 
-            output.AppendLine($"$null = New-Item -Path {key} -Force");
+        foreach (var group in entries.GroupBy(entry => (entry.FullKeyPath.ToUpperInvariant(), View(entry))))
+        {
+            var key = PowerShellText.Argument(PowerShellText.RegistryPath(group.First().FullKeyPath), unresolved);
+            var view = group.Key.Item2 is { } bits ? $" -View '{bits}'" : string.Empty;
+
+            output.AppendLine($"foreach ($key in (Get-GogRegistryKeys -Path {key}{view})) {{");
 
             foreach (var entry in group.Where(entry => entry.ValueType != RegistryValueType.None))
             {
@@ -168,14 +240,20 @@ public static class InstallScriptComposer
                 var value = ValueExpression(entry, unresolved);
 
                 output.AppendLine(
-                    $"Set-ItemProperty -Path {key} -Name {name} -Type {PropertyType(entry.ValueType)} -Value {value}");
+                    $"    Set-ItemProperty -Path $key -Name {name} -Type {PropertyType(entry.ValueType)} -Value {value}");
             }
 
-            output.AppendLine();
+            output.AppendLine("}").AppendLine();
         }
 
         output.AppendLine("#endregion").AppendLine();
     }
+
+    /// <summary>The registry view an entry names: <c>32</c>, <c>64</c>, or null for the installer's default.</summary>
+    internal static string? View(RegistryEntry entry)
+        => entry.Options.HasFlag(RegistryEntryOptions.Bit64) ? "64"
+            : entry.Options.HasFlag(RegistryEntryOptions.Bit32) ? "32"
+            : null;
 
     /// <summary>The PowerShell registry type matching an installer value type.</summary>
     private static string PropertyType(RegistryValueType type) => type switch
@@ -231,7 +309,27 @@ public static class InstallScriptComposer
         ICollection<string> unresolved)
     {
         output.AppendLine("#region INI files")
-            .AppendLine()
+            .AppendLine();
+
+        EmitIniFunction(output);
+
+        foreach (var entry in entries)
+            output.AppendLine(
+                "Set-IniValue " +
+                $"-Path {PowerShellText.Argument(entry.Filename, unresolved)} " +
+                $"-Section {PowerShellText.Argument(entry.Section, unresolved)} " +
+                $"-Key {PowerShellText.Argument(entry.Key, unresolved)} " +
+                $"-Value {PowerShellText.Argument(entry.Value, unresolved)}");
+
+        output.AppendLine()
+            .AppendLine("#endregion")
+            .AppendLine();
+    }
+
+    /// <summary>Writes the Set-IniValue function the INI regions call.</summary>
+    internal static void EmitIniFunction(StringBuilder output)
+    {
+        output
             .AppendLine("function Set-IniValue {")
             .AppendLine("    param([string] $Path, [string] $Section, [string] $Key, [string] $Value)")
             .AppendLine()
@@ -260,30 +358,26 @@ public static class InstallScriptComposer
             .AppendLine("    Set-Content -LiteralPath $Path -Value $lines")
             .AppendLine("}")
             .AppendLine();
-
-        foreach (var entry in entries)
-            output.AppendLine(
-                "Set-IniValue " +
-                $"-Path {PowerShellText.Argument(entry.Filename, unresolved)} " +
-                $"-Section {PowerShellText.Argument(entry.Section, unresolved)} " +
-                $"-Key {PowerShellText.Argument(entry.Key, unresolved)} " +
-                $"-Value {PowerShellText.Argument(entry.Value, unresolved)}");
-
-        output.AppendLine()
-            .AppendLine("#endregion")
-            .AppendLine();
     }
 
     private static void EmitFiles(
         StringBuilder output,
         IReadOnlyList<ScriptEffect> effects,
         ICollection<string> unresolved)
+        => EmitFiles(output, effects, unresolved, null);
+
+    /// <summary>Writes the file changes, with each path rendered by <paramref name="path"/> when given.</summary>
+    internal static void EmitFiles(
+        StringBuilder output,
+        IReadOnlyList<ScriptEffect> effects,
+        ICollection<string> unresolved,
+        Func<string, string>? path)
     {
         output.AppendLine("#region Files")
             .AppendLine();
 
-        string Argument(string path) => PowerShellText.Argument(path, unresolved);
-        string Expression(string path) => PowerShellText.Expression(path, unresolved);
+        string Argument(string value) => path?.Invoke(value) ?? PowerShellText.Argument(value, unresolved);
+        string Expression(string value) => path?.Invoke(value) ?? PowerShellText.Expression(value, unresolved);
 
         foreach (var effect in effects)
         {
@@ -335,6 +429,44 @@ public static class InstallScriptComposer
                     output.AppendLine($"try {{ [System.IO.Directory]::Delete({Expression(delete.Path)}) }} catch {{ }}");
                     break;
             }
+        }
+
+        output.AppendLine()
+            .AppendLine("#endregion")
+            .AppendLine();
+    }
+
+    private static void EmitExternalFiles(StringBuilder output, ExternalFilesResult external)
+    {
+        output.AppendLine("#region Files outside the game's folder")
+            .AppendLine()
+            .AppendLine("# Carried in the archive under " + ExternalFiles.Root + ". Files already there are left alone.")
+            .AppendLine("function Copy-GogExternalFiles {")
+            .AppendLine("    param([string] $From, [string] $To)")
+            .AppendLine()
+            .AppendLine("    if (-not (Test-Path -LiteralPath $From)) { return }")
+            .AppendLine()
+            .AppendLine("    Get-ChildItem -LiteralPath $From -Recurse -File -Force | ForEach-Object {")
+            .AppendLine("        $target = Join-Path $To ([IO.Path]::GetRelativePath($From, $_.FullName))")
+            .AppendLine()
+            .AppendLine("        if (-not (Test-Path -LiteralPath $target)) {")
+            .AppendLine("            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target)")
+            .AppendLine("            Copy-Item -LiteralPath $_.FullName -Destination $target")
+            .AppendLine("        }")
+            .AppendLine("    }")
+            .AppendLine("}")
+            .AppendLine();
+
+        foreach (var folder in external.Folders)
+        {
+            var from = $"(Join-Path $InstallDirectory {PowerShellText.Literal($"{ExternalFiles.Root}/{folder.Folder}")})";
+
+            // A 32-bit installer's {sys} is SysWOW64 on 64-bit Windows, System32 elsewhere.
+            var to = folder.Folder == "sys"
+                ? "$(if ([Environment]::Is64BitOperatingSystem) { Join-Path $env:WINDIR 'SysWOW64' } else { [Environment]::SystemDirectory })"
+                : $"([Environment]::ExpandEnvironmentVariables({PowerShellText.Literal(folder.Target)}))";
+
+            output.AppendLine($"Copy-GogExternalFiles -From {from} -To {to}  # {folder.Constant}");
         }
 
         output.AppendLine()

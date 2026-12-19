@@ -45,6 +45,33 @@ public sealed record GogPackageOptions
     /// </summary>
     public string? Language { get; init; }
 
+    /// <summary>
+    /// The server platform the game is for, matched by name; the server adds one it lacks.
+    /// LANCommander's metadata calls Windows <c>PC (Microsoft Windows)</c>.
+    /// </summary>
+    public string Platform { get; init; } = GameManifestMapper.DefaultPlatform;
+
+    /// <summary>
+    /// A Runtime Pack is linked: the runtime installers GOG ships under <c>__redist</c> are left out
+    /// of the archive, as it installs them.
+    /// </summary>
+    public bool RuntimePackLinked { get; init; }
+
+    /// <summary>The name the import report gets as a file at the root of the game's folder.</summary>
+    public const string DefaultReportFileName = "GOG-import.txt";
+
+    /// <summary>The import report as a file at the root of the game's folder, under this name; null leaves it out.</summary>
+    public string? ReportFileName { get; init; } = DefaultReportFileName;
+
+    /// <summary>The import report goes into the game's notes. When false, the notes are <see cref="Notes"/>.</summary>
+    public bool ReportInNotes { get; init; }
+
+    /// <summary>
+    /// The game's notes when the report does not go there: on an update, the notes it already
+    /// has, since importing writes every field of the game.
+    /// </summary>
+    public string? Notes { get; init; }
+
     /// <summary>Title to fall back on when the installer names none.</summary>
     public string? FallbackTitle { get; init; }
 
@@ -71,11 +98,13 @@ public sealed record GogRedistributableLink(Guid Id, string Name);
 /// <param name="Game">The manifest the package carries.</param>
 /// <param name="Tree">What producing the game tree wrote.</param>
 /// <param name="Warnings">Things worth a look before the package is relied on.</param>
+/// <param name="Report">What the import did, as written to the report file or the notes.</param>
 public sealed record GogPackageResult(
     string OutputPath,
     Sdk.Game Game,
     GameTreeResult Tree,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    string Report = "");
 
 /// <summary>
 /// Turns a GOG installer into an <c>.lcx</c> package: extracts the finished game tree, maps the
@@ -125,17 +154,44 @@ public static class GogPackageBuilder
         var info = await LoadGameInfoAsync(installer, treeDirectory, logger, cancellationToken);
         var script = options.IncludeScript ? LoadScript(installer, logger) : null;
 
-        var game = GameManifestMapper.Map(manifest, info, installerFileName);
+        // Files the installer places outside the game's folder, for the scripts to put back
+        var external = await ExternalFiles.ExtractAsync(
+            installer, treeDirectory, options.VerifyChecksums, tree.Language, logger, cancellationToken);
+
+        // GOG's runtime installers, which a Runtime Pack covers
+        var redist = options.RuntimePackLinked ? RemoveRedist(treeDirectory, logger) : (0, 0L);
+
+        var game = GameManifestMapper.Map(manifest, info, installerFileName, options.Platform);
 
         ApplyOptions(game, options);
 
-        var scripts = new List<ComposedScript>();
-
-        if (InstallScriptComposer.Compose(manifest, script, installerFileName) is { } install)
-            scripts.Add(install);
+        var effects = script is null ? ScriptEffects.None : ScriptEffectExtractor.Extract(script.Unit);
+        var scripts = new List<ComposedScript>(InstallScriptComposer.ComposeAll(manifest, effects, installerFileName, external));
 
         if (UninstallScriptComposer.Compose(manifest, installerFileName) is { } uninstall)
-            scripts.Add(uninstall);
+            scripts.Add(uninstall with { Name = "Uninstall (Windows)" });
+
+        var warnings = scripts.SelectMany(composed => composed.Warnings).Distinct().ToList();
+
+        // A different language than asked for is worth knowing before anyone plays it.
+        if (tree.LanguageFellBack && tree.LanguageNote is { } languageNote)
+            warnings.Insert(0, languageNote);
+
+        if (external.Unsupported.Count > 0)
+            warnings.Add($"Files the installer places under {string.Join(", ", external.Unsupported)} were left out; there is nowhere for them outside the installer.");
+
+        var report = ImportReport.Write(manifest, installerFileName, game, tree, external, redist, scripts, options);
+
+        if (options.ReportInNotes)
+            game.Notes = report;
+        else
+            game.Notes = options.Notes!;
+
+        if (!string.IsNullOrWhiteSpace(options.ReportFileName))
+            await File.WriteAllTextAsync(
+                Path.Combine(treeDirectory, ReportEntryName(options.ReportFileName, treeDirectory)),
+                report.ReplaceLineEndings("\r\n"),
+                cancellationToken);
 
         await LcxWriterService.WriteAsync(
             outputPath,
@@ -147,12 +203,6 @@ public static class GogPackageBuilder
             options.Author,
             cancellationToken);
 
-        var warnings = scripts.SelectMany(composed => composed.Warnings).Distinct().ToList();
-
-        // A different language than asked for is worth knowing before anyone plays it.
-        if (tree.LanguageFellBack && tree.LanguageNote is { } languageNote)
-            warnings.Insert(0, languageNote);
-
         logger.LogInformation(
             "Wrote {Output}: {Files} files, {Megabytes:N0} MB, {Actions} action(s), {Scripts} script(s)",
             outputPath,
@@ -161,7 +211,55 @@ public static class GogPackageBuilder
             game.Actions.Count,
             scripts.Count);
 
-        return new GogPackageResult(outputPath, game, tree, warnings);
+        return new GogPackageResult(outputPath, game, tree, warnings, report);
+    }
+
+    /// <summary>
+    /// Removes GOG's <c>__redist</c> folder from the tree: DirectX, Visual C++ and the like, which
+    /// a Runtime Pack installs. Returns how many files and bytes it held.
+    /// </summary>
+    private static (int Files, long Bytes) RemoveRedist(string treeDirectory, ILogger logger)
+    {
+        var folders = Directory.EnumerateDirectories(treeDirectory)
+            .Where(directory => string.Equals(Path.GetFileName(directory), "__redist", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var files = 0;
+        var bytes = 0L;
+
+        foreach (var folder in folders)
+        {
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                files++;
+                bytes += file.Length;
+            }
+
+            Directory.Delete(folder, recursive: true);
+        }
+
+        if (files > 0)
+            logger.LogInformation("Left out __redist: {Files} file(s), {Megabytes:N0} MB, covered by the Runtime Pack", files, bytes / 1_000_000d);
+
+        return (files, bytes);
+    }
+
+    /// <summary>The report's name in the tree; one the game itself uses gets a suffix.</summary>
+    internal static string ReportEntryName(string name, string treeDirectory)
+    {
+        var taken = Directory.EnumerateFileSystemEntries(treeDirectory)
+            .Select(Path.GetFileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!taken.Contains(name))
+            return name;
+
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var extension = Path.GetExtension(name);
+
+        for (var n = 2; ; n++)
+            if (!taken.Contains($"{stem} ({n}){extension}"))
+                return $"{stem} ({n}){extension}";
     }
 
     private static void ApplyOptions(Sdk.Game game, GogPackageOptions options)

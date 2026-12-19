@@ -27,6 +27,17 @@ public static class GameManifestMapper
     /// <param name="info">GOG's own metadata, when the payload carried a <c>.info</c> file.</param>
     /// <param name="installerFileName">Name of the installer, recorded as provenance.</param>
     public static Sdk.Game Map(InstallerManifest manifest, GogGameInfo? info, string installerFileName)
+        => Map(manifest, info, installerFileName, DefaultPlatform);
+
+    /// <summary>The platform name used when none is given.</summary>
+    public const string DefaultPlatform = "Windows";
+
+    /// <summary>
+    /// Builds the manifest for a game read out of an installer, for the server platform named
+    /// <paramref name="platform"/> (such as <c>PC (Microsoft Windows)</c>; the server matches it by name).
+    /// </summary>
+    /// <remarks>The notes are left empty: they are the administrator's, and the import report goes elsewhere.</remarks>
+    public static Sdk.Game Map(InstallerManifest manifest, GogGameInfo? info, string installerFileName, string platform)
     {
         var title = Coalesce(info?.Name, manifest.AppName);
 
@@ -43,7 +54,7 @@ public static class GameManifestMapper
             DirectoryName = InstallerNames.PlainName(manifest.DefaultDirectoryName, title),
             // GOG installers carry no description, and guessing one would be worse than none.
             Description = string.Empty,
-            Notes = $"Read from {installerFileName} (Inno Setup {manifest.InnoVersion}) by the LANCommander GOG plugin.",
+            Notes = null,
             // The installer records neither a release date nor whether the game is singleplayer.
             ReleasedOn = default,
             Singleplayer = false,
@@ -56,7 +67,7 @@ public static class GameManifestMapper
         // Inno records a publisher and nothing else, so the developer list stays empty.
 
         // These installers only ever target Windows.
-        game.Platforms.Add(new Sdk.Platform { Name = "Windows" });
+        game.Platforms.Add(new Sdk.Platform { Name = string.IsNullOrWhiteSpace(platform) ? DefaultPlatform : platform.Trim() });
 
         if (!string.IsNullOrWhiteSpace(manifest.ProductId))
             game.ExternalIds.Add(new Sdk.GameExternalId
@@ -117,9 +128,9 @@ public static class GameManifestMapper
             {
                 Name = name,
                 // LaunchableTasks has already dropped anything without a path.
-                Path = task.Path!,
+                Path = InGameFolder(task.Path!),
                 Arguments = task.Arguments ?? string.Empty,
-                WorkingDirectory = Coalesce(task.WorkingDirectory, "{InstallDir}"),
+                WorkingDirectory = string.IsNullOrWhiteSpace(task.WorkingDirectory) ? "{InstallDir}" : InGameFolder(task.WorkingDirectory),
                 Type = task.IsPrimary ? ActionType.Primary : ActionType.Secondary,
                 SortOrder = actions.Count,
                 Platforms = RuntimePlatform.Windows,
@@ -152,11 +163,11 @@ public static class GameManifestMapper
             actions.Add(new Sdk.Action
             {
                 Name = name,
-                Path = InnoPath.ToLocalPath(shortcut.Target).Replace(Path.DirectorySeparatorChar, '\\'),
+                Path = InGameFolder(InnoPath.ToLocalPath(shortcut.Target)),
                 Arguments = shortcut.Parameters,
                 WorkingDirectory = string.IsNullOrWhiteSpace(shortcut.WorkingDirectory)
                     ? "{InstallDir}"
-                    : shortcut.WorkingDirectory,
+                    : InGameFolder(shortcut.WorkingDirectory),
                 Type = actions.Count == 0 ? ActionType.Primary : ActionType.Secondary,
                 SortOrder = actions.Count,
                 Platforms = RuntimePlatform.Windows,
@@ -187,6 +198,27 @@ public static class GameManifestMapper
 
             yield return new Sdk.GameCustomField(name, Truncate(task.CompatibilityFlags!, 1024));
         }
+    }
+
+    /// <summary>
+    /// Writes a path inside the game's folder the way the launcher resolves it on every platform:
+    /// from <c>{InstallDir}</c>, with <c>/</c>, which it turns into the platform's separator. A
+    /// backslash it leaves alone, which on Linux is part of a file name.
+    /// </summary>
+    public static string InGameFolder(string path)
+    {
+        var relative = path.Trim().Replace('\\', '/');
+
+        foreach (var prefix in (string[])["{app}", "{InstallDir}", "%INSTALLDIR%"])
+            if (relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                relative = relative[prefix.Length..];
+
+        relative = relative.TrimStart('/');
+
+        while (relative.StartsWith("./", StringComparison.Ordinal))
+            relative = relative[2..];
+
+        return relative is "" or "." ? "{InstallDir}" : "{InstallDir}/" + relative;
     }
 
     /// <summary>

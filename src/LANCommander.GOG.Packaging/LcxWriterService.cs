@@ -81,9 +81,9 @@ public static class LcxWriterService
             {
                 Id = id,
                 Type = script.Type,
-                Name = script.Type.ToString(),
+                Name = script.Name ?? script.Type.ToString(),
                 RequiresAdmin = script.RequiresAdmin,
-                Platforms = LANCommander.SDK.Enums.RuntimePlatform.Windows,
+                Platforms = script.Platforms,
                 CreatedOn = now,
                 CreatedBy = author,
                 UpdatedOn = now,

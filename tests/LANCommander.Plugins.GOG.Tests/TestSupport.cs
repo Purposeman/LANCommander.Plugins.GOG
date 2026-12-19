@@ -134,3 +134,24 @@ public sealed class FixedRedistributables(IReadOnlyList<RedistributableInfo> red
     public Task DeleteAsync(Guid id, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 }
+
+/// <summary>The server's games, of which the plugin only reads one's notes before updating it.</summary>
+public class FakeGames : System.Reflection.DispatchProxy
+{
+    public Dictionary<Guid, string> Notes { get; } = new();
+
+    public static (IGameProvider Provider, FakeGames Fake) Create()
+    {
+        var provider = Create<IGameProvider, FakeGames>();
+
+        return (provider, (FakeGames)(object)provider);
+    }
+
+    protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+    {
+        if (method?.Name == nameof(IGameProvider.GetAsync) && args?.Length == 2 && args[0] is Guid id)
+            return Task.FromResult<GameInfo?>(Notes.TryGetValue(id, out var notes) ? new GameInfo { Id = id, Notes = notes } : null);
+
+        throw new NotSupportedException(method?.Name);
+    }
+}

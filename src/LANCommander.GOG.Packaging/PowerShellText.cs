@@ -21,7 +21,7 @@ public static class PowerShellText
     /// The Inno constants that mean the same thing outside the installer, and the PowerShell for
     /// each. Each expression is parenthesised so that it stays one argument to a cmdlet.
     /// </summary>
-    private static readonly Dictionary<string, string> Folders = new(StringComparer.OrdinalIgnoreCase)
+    public static readonly IReadOnlyDictionary<string, string> WindowsFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["app"] = InstallDirectoryVariable,
         ["win"] = "$env:SystemRoot",
@@ -34,6 +34,30 @@ public static class PowerShellText
         ["localappdata"] = "$env:LOCALAPPDATA",
         ["commonappdata"] = "$env:ProgramData",
         ["userdesktop"] = "([Environment]::GetFolderPath('Desktop'))",
+        ["usersavedgames"] = "(Join-Path $env:USERPROFILE 'Saved Games')",
+    };
+
+    /// <summary>The variable a Linux script holds the install directory in, as Wine sees it (<c>Z:\...</c>).</summary>
+    public const string WineInstallDirectoryVariable = "$gogApp";
+
+    /// <summary>
+    /// The same folders as Wine sees them, for values written into a prefix's registry from
+    /// Linux. Proton and umu name the prefix's user <c>steamuser</c>.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> WineFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["app"] = WineInstallDirectoryVariable,
+        ["win"] = "'C:\\windows'",
+        ["sys"] = "'C:\\windows\\system32'",
+        ["sd"] = "'C:'",
+        ["userdocs"] = "'C:\\users\\steamuser\\Documents'",
+        ["mydocs"] = "'C:\\users\\steamuser\\Documents'",
+        ["commondocs"] = "'C:\\users\\Public\\Documents'",
+        ["userappdata"] = "'C:\\users\\steamuser\\AppData\\Roaming'",
+        ["localappdata"] = "'C:\\users\\steamuser\\AppData\\Local'",
+        ["commonappdata"] = "'C:\\ProgramData'",
+        ["userdesktop"] = "'C:\\users\\steamuser\\Desktop'",
+        ["usersavedgames"] = "'C:\\users\\steamuser\\Saved Games'",
     };
 
     /// <summary>Quotes a value as a PowerShell string literal that expands nothing.</summary>
@@ -49,8 +73,15 @@ public static class PowerShellText
     /// Receives the name of every other constant found, which stays in the output verbatim.
     /// </param>
     public static string Expression(string? value, ICollection<string> unresolved)
+        => Expression(value, unresolved, WindowsFolders);
+
+    /// <summary>
+    /// The same as <see cref="Expression(string?, ICollection{string})"/>, with the constants
+    /// rendered by <paramref name="folders"/>.
+    /// </summary>
+    public static string Expression(string? value, ICollection<string> unresolved, IReadOnlyDictionary<string, string> folders)
     {
-        var parts = Split(value ?? string.Empty, unresolved);
+        var parts = Split(value ?? string.Empty, unresolved, folders);
 
         if (parts.Count == 0)
             return "''";
@@ -64,7 +95,7 @@ public static class PowerShellText
     /// </summary>
     public static string Argument(string? value, ICollection<string> unresolved)
     {
-        var parts = Split(value ?? string.Empty, unresolved);
+        var parts = Split(value ?? string.Empty, unresolved, WindowsFolders);
 
         return parts.Count switch
         {
@@ -77,7 +108,7 @@ public static class PowerShellText
     /// <summary>
     /// Breaks an installer string into alternating literals and variable references.
     /// </summary>
-    private static List<string> Split(string value, ICollection<string> unresolved)
+    private static List<string> Split(string value, ICollection<string> unresolved, IReadOnlyDictionary<string, string> folders)
     {
         var parts = new List<string>();
         var literal = new StringBuilder();
@@ -111,7 +142,7 @@ public static class PowerShellText
 
             var constant = value[(index + 1)..end];
 
-            if (Folders.TryGetValue(constant, out var folder))
+            if (folders.TryGetValue(constant, out var folder))
             {
                 if (literal.Length > 0)
                 {

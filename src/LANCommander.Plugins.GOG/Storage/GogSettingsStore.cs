@@ -38,6 +38,9 @@ public sealed class GogSettingsStore(GogPluginPaths paths)
             DownloadDirectory = NormalizeDirectory(settings.DownloadDirectory),
             PackageDirectory = NormalizeDirectory(settings.PackageDirectory),
             Redistributables = (settings.Redistributables ?? []).Where(id => id != Guid.Empty).Distinct().ToList(),
+            RuntimePackId = settings.RuntimePackId == Guid.Empty ? null : settings.RuntimePackId,
+            Platform = string.IsNullOrWhiteSpace(settings.Platform) ? GogPluginSettings.DefaultPlatform : settings.Platform.Trim(),
+            ReportLocation = Enum.IsDefined(settings.ReportLocation) ? settings.ReportLocation : GogReportLocation.File,
         };
 
         lock (_lock)

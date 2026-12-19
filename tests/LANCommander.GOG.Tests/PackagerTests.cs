@@ -173,7 +173,7 @@ public class PackagerTests
         var primary = Assert.Single(actions, action => action.Type == ActionType.Primary);
 
         Assert.Equal("Launch", primary.Name);
-        Assert.Equal("game.exe", primary.Path);
+        Assert.Equal("{InstallDir}/game.exe", primary.Path);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public class PackagerTests
 
         var action = Assert.Single(actions);
 
-        Assert.Equal("game.exe", action.Path);
+        Assert.Equal("{InstallDir}/game.exe", action.Path);
     }
 
     [Fact]
@@ -238,7 +238,7 @@ public class PackagerTests
         var action = Assert.Single(actions);
 
         Assert.Equal("Play Some Game", action.Name);
-        Assert.Equal(@"game.exe", action.Path);
+        Assert.Equal("{InstallDir}/game.exe", action.Path);
         Assert.Equal(ActionType.Primary, action.Type);
     }
 

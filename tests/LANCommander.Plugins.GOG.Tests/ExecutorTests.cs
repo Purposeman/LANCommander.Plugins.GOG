@@ -274,6 +274,8 @@ public class ExecutorTests : IDisposable
         Language = "en",
     };
 
+    private (IGameProvider Provider, FakeGames Fake) Games { get; } = FakeGames.Create();
+
     private (GogImportExecutor Executor, Guid AccountId, GogImportMapStore Imports, GogSettingsStore Settings) Build(
         FakeHttpHandler handler,
         IPackageImporter importer,
@@ -295,6 +297,7 @@ public class ExecutorTests : IDisposable
             new GogUploadStore(settings, NullLogger<GogUploadStore>.Instance),
             importer,
             new FixedRedistributables(redistributables),
+            Games.Provider,
             NullLogger<GogImportExecutor>.Instance);
 
         return (executor, account.Id, imports, settings);
