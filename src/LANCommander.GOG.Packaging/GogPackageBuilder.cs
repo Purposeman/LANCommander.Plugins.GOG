@@ -38,6 +38,13 @@ public sealed record GogPackageOptions
     /// </summary>
     public Guid? GameId { get; init; }
 
+    /// <summary>
+    /// The language to install from an installer that carries several: a GOG code (<c>en</c>,
+    /// <c>de</c>, <c>br</c>), an installer language id or a name. English when the installer
+    /// does not offer it. Null means English.
+    /// </summary>
+    public string? Language { get; init; }
+
     /// <summary>Title to fall back on when the installer names none.</summary>
     public string? FallbackTitle { get; init; }
 
@@ -110,6 +117,7 @@ public static class GogPackageBuilder
             installer,
             treeDirectory,
             options.VerifyChecksums,
+            options.Language,
             logger,
             Relay(progress, GogPackageStage.Extracting),
             cancellationToken);
@@ -140,6 +148,10 @@ public static class GogPackageBuilder
             cancellationToken);
 
         var warnings = scripts.SelectMany(composed => composed.Warnings).Distinct().ToList();
+
+        // A different language than asked for is worth knowing before anyone plays it.
+        if (tree.LanguageFellBack && tree.LanguageNote is { } languageNote)
+            warnings.Insert(0, languageNote);
 
         logger.LogInformation(
             "Wrote {Output}: {Files} files, {Megabytes:N0} MB, {Actions} action(s), {Scripts} script(s)",

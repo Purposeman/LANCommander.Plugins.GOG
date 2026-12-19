@@ -21,13 +21,26 @@ namespace LANCommander.GOG.Packaging;
 /// <param name="VerificationNote">
 /// What the verification does and does not cover, phrased for the run summary.
 /// </param>
+/// <param name="Language">
+/// The installer language whose files were kept, or <see langword="null"/> when there was nothing
+/// to choose (one language or none) and every file was kept.
+/// </param>
+/// <param name="LanguageCount">How many languages the installer offers.</param>
+/// <param name="LanguageNote">What was chosen and why, phrased for the import report; null when nothing was chosen.</param>
 public sealed record GameTreeResult(
     int FilesWritten,
     long BytesWritten,
     bool ContentAddressed,
     bool Verified,
     int SkippedCount,
-    string VerificationNote);
+    string VerificationNote,
+    LanguageEntry? Language = null,
+    int LanguageCount = 0,
+    string? LanguageNote = null)
+{
+    /// <summary>True when the wanted language was not offered and another was installed instead.</summary>
+    public bool LanguageFellBack { get; init; }
+}
 
 /// <summary>How far producing the game tree has got.</summary>
 /// <param name="FilesCompleted">Files written so far.</param>
@@ -68,12 +81,61 @@ public static class GameTreeExtractor
         ILogger logger,
         IProgress<GameTreeProgress>? progress,
         CancellationToken cancellationToken = default)
+        => await ExtractAsync(installer, workDirectory, verify, language: null, logger, progress, cancellationToken);
+
+    /// <summary>
+    /// Writes the installed layout of <paramref name="installer"/> into <paramref name="workDirectory"/>
+    /// in one language, reporting how far it has got.
+    /// </summary>
+    /// <param name="language">
+    /// The language wanted: a GOG code (<c>en</c>, <c>de</c>, <c>br</c>), an installer language id
+    /// or a name. When the installer offers several and not this one, English is installed; when
+    /// it offers neither, every language's files are written, as before. Null means English.
+    /// </param>
+    public static async Task<GameTreeResult> ExtractAsync(
+        GogInstaller installer,
+        string workDirectory,
+        bool verify,
+        string? language,
+        ILogger logger,
+        IProgress<GameTreeProgress>? progress,
+        CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(workDirectory);
 
-        return installer.Manifest.UsesContentAddressedPayload
-            ? await AssembleStagedAsync(installer, workDirectory, verify, logger, progress, cancellationToken)
-            : await ExtractDirectAsync(installer, workDirectory, verify, logger, progress, cancellationToken);
+        var languages = installer.Manifest.Languages;
+        var wanted = string.IsNullOrWhiteSpace(language) ? "en" : language.Trim();
+        var chosen = InstallerLanguages.Choose(languages, wanted);
+        var fellBack = chosen is not null && InstallerLanguages.Match(languages, wanted) is null;
+
+        string? note = null;
+
+        if (chosen is not null)
+        {
+            note = fellBack
+                ? $"The installer offers {languages.Count} languages but not {wanted}; installed {InstallerLanguages.Describe(chosen)}."
+                : $"The installer offers {languages.Count} languages; installed {InstallerLanguages.Describe(chosen)}.";
+
+            logger.LogInformation("{Note}", note);
+        }
+        else if (languages.Count > 1)
+        {
+            note = $"The installer offers {languages.Count} languages, neither {wanted} nor English among them; every language's files were kept, and where they share a path the last one wins.";
+
+            logger.LogWarning("{Note}", note);
+        }
+
+        var result = installer.Manifest.UsesContentAddressedPayload
+            ? await AssembleStagedAsync(installer, workDirectory, verify, chosen, logger, progress, cancellationToken)
+            : await ExtractDirectAsync(installer, workDirectory, verify, chosen, logger, progress, cancellationToken);
+
+        return result with
+        {
+            Language = chosen,
+            LanguageCount = languages.Count,
+            LanguageNote = note,
+            LanguageFellBack = fellBack || (chosen is null && languages.Count > 1),
+        };
     }
 
     /// <summary>
@@ -83,6 +145,7 @@ public static class GameTreeExtractor
         GogInstaller installer,
         string workDirectory,
         bool verify,
+        LanguageEntry? language,
         ILogger logger,
         IProgress<GameTreeProgress>? progress,
         CancellationToken cancellationToken)
@@ -100,6 +163,7 @@ public static class GameTreeExtractor
                 VerifyChecksums = verify,
                 Overwrite = true,
                 PreserveTimestamps = true,
+                Language = language,
             },
             relay,
             cancellationToken);
@@ -141,6 +205,7 @@ public static class GameTreeExtractor
         GogInstaller installer,
         string workDirectory,
         bool verify,
+        LanguageEntry? language,
         ILogger logger,
         IProgress<GameTreeProgress>? progress,
         CancellationToken cancellationToken)
@@ -152,6 +217,13 @@ public static class GameTreeExtractor
         // Dependencies are redistributables the installer staged for its own use, not game files.
         var staged = installer.Manifest.StagedFiles.Where(file => !file.IsDependency).ToList();
         var dependencies = installer.Manifest.StagedFiles.Count - staged.Count;
+
+        // Each language's blobs carry its condition, as with an ordinary installer's files.
+        var otherLanguages = staged.RemoveAll(file =>
+            !InstallerLanguages.Applies(installer.Files[file.FileIndices[0]].Conditions.Languages, language));
+
+        if (otherLanguages > 0)
+            logger.LogInformation("Left out {Count} staged file(s) for other languages.", otherLanguages);
 
         var bytesTotal = staged.Sum(file => file.FileIndices.Sum(index => installer.Files[index].Size));
         var bytesRead = 0L;
@@ -206,7 +278,7 @@ public static class GameTreeExtractor
             bytes,
             ContentAddressed: true,
             Verified: false,
-            SkippedCount: dependencies,
+            SkippedCount: dependencies + otherLanguages,
             VerificationNote: verify
                 ? "The installer's SHA-1s cover the staged blobs rather than the files they assemble into, " +
                   "so each blob was checked but no assembled file was."

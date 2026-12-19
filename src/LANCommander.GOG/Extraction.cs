@@ -34,6 +34,14 @@ public sealed record ExtractionOptions
     /// filters.
     /// </summary>
     public Func<InstallerFileEntry, bool>? Filter { get; init; }
+
+    /// <summary>
+    /// The language to install. Entries limited to other languages are skipped, so that an
+    /// installer that stores each language's files at the same path yields one language rather
+    /// than whichever came last. <see langword="null"/> extracts every language's files.
+    /// Choose one with <see cref="InstallerLanguages.Choose"/>.
+    /// </summary>
+    public LanguageEntry? Language { get; init; }
 }
 
 /// <summary>

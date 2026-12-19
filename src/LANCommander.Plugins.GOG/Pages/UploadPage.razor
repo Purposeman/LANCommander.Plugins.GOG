@@ -387,7 +387,8 @@
         var job = Jobs.Enqueue(GogImportRequest.ForUpload(
             _uploadId,
             title,
-            _storageLocationId == Guid.Empty ? null : _storageLocationId));
+            _storageLocationId == Guid.Empty ? null : _storageLocationId,
+            Settings.Current.DefaultLanguage));
 
         Notifications.Success($"Queued {job.Title} for import", action: new NotificationAction("View imports", GogRoutes.Imports));
 

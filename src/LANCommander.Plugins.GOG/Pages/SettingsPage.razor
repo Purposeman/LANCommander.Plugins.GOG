@@ -64,7 +64,7 @@
                 <div class="gog-settings-row">
                     <div>
                         <span class="gog-settings-label">Installer language</span>
-                        <div class="gog-settings-help">Offered first when importing. A game without an installer in this language falls back to English, then to any language.</div>
+                        <div class="gog-settings-help">Offered first when importing. A game without an installer in this language falls back to English, then to any language. From an installer that carries several languages, this one is installed (English when it is not among them), uploaded installers included.</div>
                     </div>
                     <div class="gog-settings-control">
                         <Select TValue="string" Items="_languageItems" @bind-Value="_model.DefaultLanguage" aria-label="Installer language" />

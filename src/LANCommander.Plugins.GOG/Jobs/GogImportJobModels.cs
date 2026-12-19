@@ -43,8 +43,9 @@ public sealed record GogImportRequest(
     Guid? UploadId = null)
 {
     /// <summary>Imports an installer an administrator uploaded.</summary>
-    public static GogImportRequest ForUpload(Guid uploadId, string title, Guid? storageLocationId)
-        => new(Guid.Empty, string.Empty, title, string.Empty, storageLocationId, uploadId);
+    /// <param name="language">The language to install when the installer carries several.</param>
+    public static GogImportRequest ForUpload(Guid uploadId, string title, Guid? storageLocationId, string? language = null)
+        => new(Guid.Empty, string.Empty, title, string.IsNullOrWhiteSpace(language) ? "en" : language, storageLocationId, uploadId);
 }
 
 /// <summary>An import as it stands at one moment.</summary>

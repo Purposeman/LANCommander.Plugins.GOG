@@ -1,3 +1,15 @@
+### Kaktus fork 2.2.0.1
+
+Built on GOG plugin 2.2.0 for LANCommander 2.2.1.
+
+#### Installers With Several Languages
+A GOG installer that carries several languages stores each language's files at the same path, and every one of them was extracted, so the game ended up in whichever language came last – often Russian. Now only the files for one language are kept, along with those every language shares:
+- The installer language chosen when importing (the default in the settings for uploaded installers) is installed; when the installer does not carry it, English is.
+- The import notes which language was installed and how many the installer offers, and warns when it is not the one asked for.
+- Language conditions are read the way Inno Setup reads them (`en de`, `not ru`, `(en or de) and not fr`), for ordinary and content-addressed installers alike.
+
+---
+
 This release brings the GOG plugin up to date with LANCommander 2.2.0. Every page has been redesigned: the library now shows each game's installer version and size and flags games with a newer installer on GOG, and imports show their stages as they run. Installers you've already downloaded can now be uploaded and imported without a linked account. Imports can link your chosen redistributables to every game they add, and the install scripts they generate are a fraction of their old size. These notes cover everything since 1.0.1.
 
 ### Upgrading from 1.0.1

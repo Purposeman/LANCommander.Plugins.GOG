@@ -111,6 +111,9 @@ internal sealed class PayloadExtractor(
         if (options.ApplicationFilesOnly && !entry.IsApplicationFile)
             return $"not an application file (installs to {entry.DestinationRoot})";
 
+        if (!InstallerLanguages.Applies(entry.Conditions.Languages, options.Language))
+            return $"for another language ({entry.Conditions.Languages})";
+
         // An explicit caller-supplied filter is a deliberate choice, so it stays quiet.
         if (options.Filter is not null && !options.Filter(entry))
             return string.Empty;

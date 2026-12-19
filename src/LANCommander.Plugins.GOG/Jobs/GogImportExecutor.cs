@@ -93,6 +93,7 @@ public sealed class GogImportExecutor(
                     FallbackProductId = productId,
                     Author = Author,
                     Redistributables = links,
+                    Language = job.Language,
                 },
                 logger,
                 new SynchronousProgress<GogPackageProgress>(update =>
