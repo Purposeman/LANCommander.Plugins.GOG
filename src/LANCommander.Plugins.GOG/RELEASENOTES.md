@@ -1,3 +1,10 @@
+### Kaktus fork 2.2.0.2
+
+- **No more false updates.** The library compared GOG's version for the installer on offer with the version written inside the installer imported, and the two are often written differently, so nearly every imported game showed "Update available". Now GOG's version for the installer is kept with the import and compared with GOG's version on offer. Games imported before take it from the import list's history; where that has been cleared, no update is shown until the game is imported again.
+- DLC are skipped on a later import by the same comparison, so an unchanged DLC is no longer imported again.
+
+---
+
 ### Kaktus fork 2.2.0.1
 
 Built on GOG plugin 2.2.0 for LANCommander 2.2.1, with the fork's separate download, work and package directories. The Linux scripts need the LANCommander client fork with `Invoke-InPrefix`.

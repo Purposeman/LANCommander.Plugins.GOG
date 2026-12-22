@@ -438,12 +438,27 @@
         if (_imported.GetValueOrDefault(game.ProductId) is not { } record)
             return RowState.New;
 
+        // GOG's version for the installer imported is compared with GOG's version for the one on
+        // offer. The version inside the installer is often written differently, so comparing with
+        // it flagged nearly every game.
         return Installers.Find(game.ProductId, _language)?.Version is { Length: > 0 } offered
-               && record.Version is { Length: > 0 } imported
+               && ImportedInstallerVersion(record) is { Length: > 0 } imported
                && !string.Equals(offered, imported, StringComparison.OrdinalIgnoreCase)
             ? RowState.Update
             : RowState.Imported;
     }
+
+    /// <summary>
+    /// GOG's version for the installer a game was imported from: kept with the import, or for an
+    /// import made before that, in the import list's history. Unknown means no update is shown.
+    /// </summary>
+    string? ImportedInstallerVersion(GogImportRecord record)
+        => record.InstallerVersion
+           ?? _jobs
+               .Where(job => job.Stage == GogImportStage.Completed && job.UploadId is null
+                             && job.ProductId == record.ProductId && job.InstallerVersion is { Length: > 0 })
+               .OrderByDescending(job => job.CompletedOn)
+               .FirstOrDefault()?.InstallerVersion;
 
     void SelectionChanged(IList<GogOwnedProduct> selected) => _selected = selected;
 

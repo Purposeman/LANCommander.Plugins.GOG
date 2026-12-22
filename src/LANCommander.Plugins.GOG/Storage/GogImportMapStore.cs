@@ -7,6 +7,13 @@ public sealed record GogImportRecord
     public Guid GameId { get; init; }
     public string Title { get; init; } = string.Empty;
     public string? Version { get; init; }
+
+    /// <summary>
+    /// The version GOG gave the installer that was imported, cleaned as the library cleans the one
+    /// on offer, so that the two compare. The installer's own <see cref="Version"/> is often
+    /// written differently. Null for an uploaded installer and for imports made before it was kept.
+    /// </summary>
+    public string? InstallerVersion { get; init; }
     public DateTimeOffset ImportedOn { get; init; }
 }
 

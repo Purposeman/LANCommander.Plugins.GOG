@@ -60,6 +60,7 @@ public sealed class GogImportExecutor(
         try
         {
             string installerPath;
+            string? installerVersion = null;
             var productId = job.ProductId;
             var title = job.Title;
 
@@ -70,7 +71,7 @@ public sealed class GogImportExecutor(
             }
             else
             {
-                installerPath = await DownloadFromGogAsync(job, downloads, options.VerifyChecksums, reporter, cancellationToken);
+                (installerPath, installerVersion) = await DownloadFromGogAsync(job, downloads, options.VerifyChecksums, reporter, cancellationToken);
             }
 
             // Extract and package
@@ -146,6 +147,7 @@ public sealed class GogImportExecutor(
                     GameId = gameId,
                     Title = result.Game.Title,
                     Version = result.Game.Version,
+                    InstallerVersion = installerVersion,
                     ImportedOn = DateTimeOffset.UtcNow,
                 });
 
@@ -234,7 +236,8 @@ public sealed class GogImportExecutor(
             var previous = imports.Get(dlcId);
             var version = GogVersion.Clean(installer.Version);
 
-            if (previous is { GameId: var known } && known != Guid.Empty && version is not null && previous.Version == version)
+            if (previous is { GameId: var known } && known != Guid.Empty && version is not null
+                && string.Equals(previous.InstallerVersion, version, StringComparison.OrdinalIgnoreCase))
             {
                 logger.LogInformation("DLC {Title} {Version} is imported already", title, version);
                 continue;
@@ -294,6 +297,7 @@ public sealed class GogImportExecutor(
                     GameId = dlcGameId,
                     Title = result.Game.Title,
                     Version = result.Game.Version,
+                    InstallerVersion = version,
                     ImportedOn = DateTimeOffset.UtcNow,
                 });
 
@@ -326,8 +330,8 @@ public sealed class GogImportExecutor(
                ?? windows.FirstOrDefault();
     }
 
-    /// <summary>Picks the installer GOG offers for the game and downloads it.</summary>
-    private async Task<string> DownloadFromGogAsync(
+    /// <summary>Picks the installer GOG offers for the game and downloads it; returns it with GOG's version for it.</summary>
+    private async Task<(string Path, string? Version)> DownloadFromGogAsync(
         GogImportJobSnapshot job,
         string directory,
         bool verify,
@@ -348,7 +352,7 @@ public sealed class GogImportExecutor(
         // Download
         reporter.Stage(GogImportStage.Downloading, "Downloading installer");
 
-        return await DownloadAsync(job, installer, directory, verify, reporter, cancellationToken);
+        return (await DownloadAsync(job, installer, directory, verify, reporter, cancellationToken), GogVersion.Clean(installer.Version));
     }
 
     /// <summary>

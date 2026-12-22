@@ -74,8 +74,10 @@ public class LibraryPageTests : BunitContext
     [Fact]
     public void ImportedGamesWithANewerInstallerOnGogAreOfferedAsUpdates()
     {
-        _imported.Record(new GogImportRecord { ProductId = "1", GameId = Guid.NewGuid(), Title = "Arena Blitz", Version = "1.4.2" });
-        _imported.Record(new GogImportRecord { ProductId = "2", GameId = Guid.NewGuid(), Title = "Cinder Keep", Version = "2.0.3" });
+        // The installer's own version is often written differently from GOG's (here "1.4.2.0");
+        // the update check goes by GOG's version for the installer imported.
+        _imported.Record(new GogImportRecord { ProductId = "1", GameId = Guid.NewGuid(), Title = "Arena Blitz", Version = "1.4.2", InstallerVersion = "1.4.2" });
+        _imported.Record(new GogImportRecord { ProductId = "2", GameId = Guid.NewGuid(), Title = "Cinder Keep", Version = "2.0.3", InstallerVersion = "2.0.3" });
 
         var page = Render<LibraryPage>();
 
@@ -107,6 +109,26 @@ public class LibraryPageTests : BunitContext
 
     private static string Row(IRenderedComponent<LibraryPage> page, string title)
         => page.FindAll("tr").Single(row => row.TextContent.Contains(title)).TextContent;
+
+    [Fact]
+    public void An_installer_version_written_differently_inside_the_installer_is_no_update()
+    {
+        // As GOG's installers have it: "1.4.2.0" inside, "1.4.2 (17798)" on offer
+        _imported.Record(new GogImportRecord { ProductId = "1", GameId = Guid.NewGuid(), Title = "Arena Blitz", Version = "1.4.2.0", InstallerVersion = "1.4.2" });
+
+        // Imported before GOG's version was kept, and not in the history: unknown, so no update
+        _imported.Record(new GogImportRecord { ProductId = "2", GameId = Guid.NewGuid(), Title = "Cinder Keep", Version = "something else" });
+
+        var page = Render<LibraryPage>();
+
+        page.WaitForAssertion(() =>
+        {
+            Assert.Contains("Imported", Row(page, "Arena Blitz"));
+            Assert.DoesNotContain("Update available", Row(page, "Arena Blitz"));
+            Assert.Contains("Imported", Row(page, "Cinder Keep"));
+            Assert.DoesNotContain("Update available", Row(page, "Cinder Keep"));
+        });
+    }
 
     private static string Product(int id, string version, long size) => $$"""
         {

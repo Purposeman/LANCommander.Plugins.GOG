@@ -3,7 +3,7 @@
   <PropertyGroup>
     <Description>Links GOG accounts to a LANCommander server and imports the games they own.</Description>
     <Title>GOG</Title>
-    <Version>2.2.0.1</Version>
+    <Version>2.2.0.2</Version>
     <PackageTags>lancommander;lancommander-plugin;gog</PackageTags>
     <!--
       Shown by the server after an update installs this version, under its own "## GOG <version>"
